@@ -145,6 +145,8 @@ html.theme-day .bg-\[\#08040F\] {
 
 html.theme-day .bg-\[\#0E071A\],
 html.theme-day .bg-\[\#120B1D\],
+html.theme-day .bg-\[\#120E1C\],
+html.theme-day .bg-\[\#120E1C\]\/60,
 html.theme-day .bg-\[\#120A20\]\/60,
 html.theme-day .bg-\[\#120A20\]\/95,
 html.theme-day .bg-\[\#120D1D\],
@@ -197,6 +199,8 @@ html.theme-day .bg-\[\#24133A\]\/80,
 html.theme-day .bg-\[\#2E1B47\],
 html.theme-day .bg-\[\#2E1B47\]\/40,
 html.theme-day .bg-\[\#2E1B47\]\/50,
+html.theme-day .bg-\[\#2E1B47\]\/60,
+html.theme-day .bg-\[\#2E1B47\]\/80,
 html.theme-day .mystic-input {
   background-color: #F3ECE0 !important;
   color: #1E1132 !important;
@@ -213,6 +217,7 @@ html.theme-day .text-\[\#E2D9F3\] {
 }
 
 html.theme-day .text-\[\#A09BAE\],
+html.theme-day .text-\[\#A09BAE\]\/80,
 html.theme-day .text-\[\#A7A7A7\],
 html.theme-day .text-\[\#F7E7C1\]\/55,
 html.theme-day .text-\[\#F7E7C1\]\/80,
