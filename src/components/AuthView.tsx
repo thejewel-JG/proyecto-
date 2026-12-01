@@ -26,7 +26,7 @@ const ZODIAC_SIGNS = [
 export const AuthView: React.FC<AuthViewProps> = ({
   onAuthSuccess,
   onExploreAsGuest,
-  themeMode = 'night',
+  themeMode = 'day',
   onToggleTheme,
   onOpenLegal,
 }) => {

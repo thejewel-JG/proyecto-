@@ -1,6 +1,12 @@
 <!doctype html>
-<html lang="es" class="dark">
+<html lang="es" class="theme-day">
   <head>
+    <script>
+      if (localStorage.getItem('kabaly_theme') === 'night') {
+        document.documentElement.classList.remove('theme-day');
+        document.documentElement.classList.add('dark');
+      }
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>KABALY — Tu Destino, Tu Magia</title>

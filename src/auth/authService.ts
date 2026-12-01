@@ -154,7 +154,7 @@ export async function registerUser(params: {
   const fullDisplay = lastName ? `${name} ${lastName}` : name;
   const handle = `@${fullDisplay.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').slice(0, 24)}_${crypto.randomBytes(2).toString('hex')}`;
   const prefsJson = JSON.stringify({
-    theme: params.preferences?.theme || 'night',
+    theme: params.preferences?.theme || 'day',
     language: params.preferences?.language || 'es',
     emailNotifications: params.preferences?.emailNotifications ?? true,
     pushNotifications: params.preferences?.pushNotifications ?? true,
@@ -274,7 +274,7 @@ export async function findOrCreateOAuthUser(params: {
     const handleBase = firstName.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_') || params.provider;
     const handle = `@${handleBase.slice(0, 18)}_${crypto.randomBytes(2).toString('hex')}`;
     const prefsJson = JSON.stringify({
-      theme: 'night',
+      theme: 'day',
       language: 'es',
       emailNotifications: true,
       pushNotifications: true,

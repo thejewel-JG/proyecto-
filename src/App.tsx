@@ -77,12 +77,12 @@ export const App: React.FC = () => {
   });
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
 
-  // Modo Día / Modo Noche (Persistido en localStorage)
+  // Modo Día (predeterminado) / Modo Noche (opcional, persistido en localStorage)
   const [themeMode, setThemeMode] = useState<'night' | 'day'>(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('kabaly_theme') === 'day' ? 'day' : 'night';
+      return localStorage.getItem('kabaly_theme') === 'night' ? 'night' : 'day';
     }
-    return 'night';
+    return 'day';
   });
 
   const [isOnline, setIsOnline] = useState(true);

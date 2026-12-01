@@ -16,7 +16,7 @@ export const AccountSecurityPanel: React.FC<AccountSecurityPanelProps> = ({
   onUserUpdated,
   onAccountDeleted,
   onOpenLegal,
-  themeMode = 'night',
+  themeMode = 'day',
   onToggleTheme,
 }) => {
   const [section, setSection] = useState<'workspace' | 'security' | 'sessions' | 'preferences' | 'delete'>('workspace');
