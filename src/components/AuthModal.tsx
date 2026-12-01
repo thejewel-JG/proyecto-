@@ -156,35 +156,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSocialLogin = async (provider: 'Google' | 'Apple') => {
     setErrorMessage('');
-    setIsLoading(true);
     try {
-      const res = await fetch('/api/auth/social', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider,
-          email: email.trim() || `${provider.toLowerCase()}.astral@kabaly.app`,
-          name: name.trim() || `Buscador ${provider}`,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMessage(data.error || `Error al conectar con ${provider}.`);
+      const res = await fetch('/api/auth/providers');
+      const status = await res.json();
+      const key = provider.toLowerCase() as 'google' | 'apple';
+      const configured = key === 'google' ? status.googleConfigured : status.appleConfigured;
+      if (!configured) {
+        setErrorMessage(
+          key === 'google'
+            ? 'Google OAuth aún no tiene sus credenciales configuradas en el servidor (.env).'
+            : 'Sign in with Apple aún no tiene sus credenciales configuradas en el servidor (.env).'
+        );
         return;
       }
-      if (data.sessionToken) {
-        localStorage.setItem('kabaly_session_token', data.sessionToken);
-      }
-      if (data.user) {
-        localStorage.setItem('kabaly_user', JSON.stringify(data.user));
-      }
-      onAuthSuccess(data.user, data.sessionToken);
-      resetForm();
-      onClose();
+      window.location.href = `/api/auth/${key}?platform=web`;
     } catch {
       setErrorMessage(`Error de conexión al iniciar con ${provider}.`);
-    } finally {
-      setIsLoading(false);
     }
   };
 

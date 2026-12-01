@@ -1008,6 +1008,90 @@ async function runMigrations(db) {
     `, ["010_clean_launch_purge_fake_data", (/* @__PURE__ */ new Date()).toISOString()]);
     console.log("[Database] Migraci\xF3n 010_clean_launch_purge_fake_data completada. Base de datos lista para lanzamiento real.");
   }
+  if (!appliedSet.has("011_enterprise_auth_oauth_workspace")) {
+    console.log("[Database] Aplicando migraci\xF3n: 011_enterprise_auth_oauth_workspace...");
+    const addColumnSafe = async (table, colDef) => {
+      try {
+        await db.run(`ALTER TABLE ${table} ADD COLUMN ${colDef}`);
+      } catch {
+      }
+    };
+    await addColumnSafe("users", "last_name VARCHAR(255)");
+    await addColumnSafe("users", "email_verified INT NOT NULL DEFAULT 0");
+    await addColumnSafe("users", "last_login_at DATETIME");
+    await addColumnSafe("users", "preferences_json TEXT");
+    await addColumnSafe("users", "google_sub VARCHAR(255)");
+    await addColumnSafe("users", "apple_sub VARCHAR(255)");
+    await addColumnSafe("users", "auth_provider VARCHAR(32) DEFAULT 'email'");
+    await addColumnSafe("sessions", "last_active_at DATETIME");
+    await addColumnSafe("sessions", "device_name VARCHAR(255)");
+    await addColumnSafe("sessions", "platform VARCHAR(64)");
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS email_verification_tokens (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        token_hash VARCHAR(128) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        token_hash VARCHAR(128) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state VARCHAR(128) PRIMARY KEY,
+        provider VARCHAR(32) NOT NULL,
+        code_verifier VARCHAR(255),
+        redirect_to TEXT,
+        platform VARCHAR(32) DEFAULT 'web',
+        expires_at DATETIME NOT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS webauthn_credentials (
+        id VARCHAR(255) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        public_key TEXT NOT NULL,
+        counter INT NOT NULL DEFAULT 0,
+        device_name VARCHAR(255),
+        transports TEXT,
+        created_at DATETIME NOT NULL,
+        last_used_at DATETIME DEFAULT NULL
+      );
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS user_workspace_items (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        item_type VARCHAR(32) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        content TEXT,
+        category VARCHAR(64),
+        event_date VARCHAR(64),
+        file_url TEXT,
+        status VARCHAR(32) DEFAULT 'active',
+        metadata_json TEXT,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      );
+    `);
+    await db.run(`
+      INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+    `, ["011_enterprise_auth_oauth_workspace", (/* @__PURE__ */ new Date()).toISOString()]);
+    console.log("[Database] Migraci\xF3n 011_enterprise_auth_oauth_workspace completada.");
+  }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError;
 var init_database = __esm({
@@ -1268,7 +1352,7 @@ async function createConsultationBooking(params) {
   const clientAvatar = params.clientAvatar || clientUser.avatar || "";
   const now = /* @__PURE__ */ new Date();
   const expiresAt = new Date(now.getTime() + ACCEPT_TIMEOUT_MS);
-  const consultationId = `cons_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+  const consultationId = `cons_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
   await db.run("BEGIN TRANSACTION");
   try {
     const updateRes = await db.run(
@@ -1284,7 +1368,7 @@ async function createConsultationBooking(params) {
       throw { status: 400, message: "No se pudo reservar el saldo requerido para la consulta." };
     }
     const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [clientId]);
-    const ledgerId = `tx_hold_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_hold_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1437,7 +1521,7 @@ async function releaseConsultationHold(params) {
       [totalCoins, totalCoins, now, cons.client_id]
     );
     const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.client_id]);
-    const ledgerId = `tx_rel_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_rel_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1503,7 +1587,7 @@ async function startConsultation(consultationId, userId) {
   }
   const now = /* @__PURE__ */ new Date();
   const scheduledEndAt = new Date(now.getTime() + cons.duration_minutes * 60 * 1e3);
-  const roomToken = `room_${import_crypto5.default.randomBytes(24).toString("hex")}`;
+  const roomToken = `room_${import_crypto7.default.randomBytes(24).toString("hex")}`;
   await db.run(
     `UPDATE consultations 
      SET status = 'en_curso', 
@@ -1558,8 +1642,8 @@ async function completeConsultation(consultationId, _closedByUserId, _reason = "
       [cons.tarotista_id, cons.tarotista_user_id]
     );
     const tarotistaUser = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.tarotista_user_id]);
-    const ledgerTarotistaId = `tx_earn_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
-    const ledgerFeeId = `tx_fee_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+    const ledgerTarotistaId = `tx_earn_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+    const ledgerFeeId = `tx_fee_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1621,7 +1705,7 @@ async function createConsultationDispute(params) {
   if (!isClient && !isTarotista) {
     throw { status: 403, message: "Solo los participantes de la consulta pueden abrir una disputa." };
   }
-  const disputeId = `disp_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+  const disputeId = `disp_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO consultation_disputes (
@@ -1691,7 +1775,7 @@ async function resolveConsultationDispute(params) {
         [coinsToRefund, now, cons.client_id]
       );
       const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.client_id]);
-      const ledgerId = `tx_disp_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+      const ledgerId = `tx_disp_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT INTO ledger (
           id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1795,7 +1879,7 @@ async function sendConsultationMessage(params) {
   if (!content.trim() && !cardData) {
     throw { status: 400, message: "El mensaje no puede estar vac\xEDo." };
   }
-  const id = `cmsg_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+  const id = `cmsg_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO consultation_messages (
@@ -1829,7 +1913,7 @@ async function getConsultationRoomCredentials(consultationId, userId) {
   }
   const now = /* @__PURE__ */ new Date();
   const expiresAt = cons.scheduled_end_at || new Date(now.getTime() + 30 * 60 * 1e3).toISOString();
-  const roomToken = cons.room_token || `token_${import_crypto5.default.randomBytes(16).toString("hex")}`;
+  const roomToken = cons.room_token || `token_${import_crypto7.default.randomBytes(16).toString("hex")}`;
   const role = isClient ? "client" : "tarotista";
   return {
     consultationId,
@@ -1868,7 +1952,7 @@ async function createConsultationReview(params) {
   if (existingReview) {
     throw { status: 400, message: "Ya has publicado una rese\xF1a para esta consulta." };
   }
-  const reviewId = `rev_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+  const reviewId = `rev_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO reviews (
@@ -1932,10 +2016,10 @@ async function autoExpireConsultations() {
   }
   return { expiredCount, completedCount };
 }
-var import_crypto5, ACCEPT_TIMEOUT_MS, RECONNECT_GRACE_PERIOD_MS;
+var import_crypto7, ACCEPT_TIMEOUT_MS, RECONNECT_GRACE_PERIOD_MS;
 var init_consultationService = __esm({
   "src/services/consultationService.ts"() {
-    import_crypto5 = __toESM(require("crypto"), 1);
+    import_crypto7 = __toESM(require("crypto"), 1);
     init_database();
     ACCEPT_TIMEOUT_MS = 15 * 60 * 1e3;
     RECONNECT_GRACE_PERIOD_MS = 3 * 60 * 1e3;
@@ -1964,9 +2048,70 @@ var import_bcryptjs2 = __toESM(require("bcryptjs"), 1);
 init_database();
 var SESSION_COOKIE_NAME = "kabaly_session";
 var SESSION_DURATION_DAYS = 365;
+var DEFAULT_AVATAR = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200";
+function mapRowToUserSessionData(row) {
+  let parsedPrefs;
+  if (row.preferences_json) {
+    try {
+      parsedPrefs = JSON.parse(row.preferences_json);
+    } catch {
+    }
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    lastName: row.last_name || void 0,
+    email: row.email,
+    emailVerified: !!row.email_verified,
+    authProvider: row.auth_provider || "email",
+    googleLinked: !!row.google_sub,
+    appleLinked: !!row.apple_sub,
+    lastLoginAt: row.last_login_at || void 0,
+    preferences: parsedPrefs,
+    role: row.role,
+    avatar: row.avatar || DEFAULT_AVATAR,
+    coverImage: row.cover_image || void 0,
+    handle: row.handle || void 0,
+    bio: row.bio || void 0,
+    sunSign: row.sun_sign || void 0,
+    moonSign: row.moon_sign || void 0,
+    risingSign: row.rising_sign || void 0,
+    rulingArcana: row.ruling_arcana || void 0,
+    spiritualGift: row.spiritual_gift || void 0,
+    isPrivate: !!row.is_private,
+    coinsBalance: row.coins_balance || 0,
+    purchasedCoinsBalance: row.purchased_coins_balance || 0,
+    earningsCoinsBalance: row.earnings_coins_balance || 0,
+    isAgeVerified: !!row.is_age_verified,
+    spendingLimitDaily: row.spending_limit_daily,
+    spendingLimitWeekly: row.spending_limit_weekly,
+    spentToday: row.spent_today || 0,
+    spentThisWeek: row.spent_this_week || 0,
+    createdAt: row.created_at
+  };
+}
+function detectDeviceMeta(userAgent, explicitPlatform) {
+  const ua = userAgent || "";
+  if (explicitPlatform === "ios" || /iPhone|iPad|iPod|Capacitor/i.test(ua)) {
+    const isIpad = /iPad/i.test(ua);
+    return {
+      deviceName: isIpad ? "iPad (App KABALY)" : /iPhone/i.test(ua) ? "iPhone (App KABALY)" : "Dispositivo Apple",
+      platform: "ios"
+    };
+  }
+  if (/Android/i.test(ua)) return { deviceName: "Dispositivo Android", platform: "android" };
+  if (/Macintosh|Mac OS X/i.test(ua)) return { deviceName: "Mac (Navegador)", platform: "web" };
+  if (/Windows/i.test(ua)) return { deviceName: "PC Windows", platform: "web" };
+  if (/Linux/i.test(ua)) return { deviceName: "Equipo Linux", platform: "web" };
+  return { deviceName: "Navegador Web", platform: explicitPlatform || "web" };
+}
+function hashToken(rawToken) {
+  return import_crypto.default.createHash("sha256").update(rawToken).digest("hex");
+}
 async function registerUser(params) {
   const db = await getDb();
   const name = (params.name || "").trim();
+  const lastName = (params.lastName || "").trim() || void 0;
   const email = (params.email || "").trim().toLowerCase();
   const password = params.password || "";
   if (!name || name.length < 2) {
@@ -1986,62 +2131,39 @@ async function registerUser(params) {
   if (params.role === "tarotista") {
     safeRole = "tarotista";
   }
-  const existing = await db.get("SELECT * FROM users WHERE email = ?", [email]);
+  const existing = await db.get("SELECT * FROM users WHERE LOWER(email) = ?", [email]);
   if (existing) {
-    if (process.env.NODE_ENV !== "test" && process.env.TEST_RUN !== "true" && existing.password_hash) {
-      const samePassword = await import_bcryptjs2.default.compare(password, existing.password_hash).catch(() => false);
-      if (samePassword) {
-        const sessionToken2 = await createSession(existing.id, params.userAgent, params.ip);
-        return {
-          user: {
-            id: existing.id,
-            name: existing.name,
-            email: existing.email,
-            role: existing.role,
-            avatar: existing.avatar,
-            coverImage: existing.cover_image,
-            handle: existing.handle,
-            bio: existing.bio,
-            sunSign: existing.sun_sign || void 0,
-            moonSign: existing.moon_sign || void 0,
-            risingSign: existing.rising_sign || void 0,
-            rulingArcana: existing.ruling_arcana || void 0,
-            spiritualGift: existing.spiritual_gift || void 0,
-            isPrivate: !!existing.is_private,
-            coinsBalance: existing.coins_balance || 0,
-            purchasedCoinsBalance: existing.purchased_coins_balance || 0,
-            earningsCoinsBalance: existing.earnings_coins_balance || 0,
-            isAgeVerified: !!existing.is_age_verified,
-            spendingLimitDaily: existing.spending_limit_daily,
-            spendingLimitWeekly: existing.spending_limit_weekly,
-            spentToday: existing.spent_today || 0,
-            spentThisWeek: existing.spent_this_week || 0,
-            createdAt: existing.created_at
-          },
-          sessionToken: sessionToken2
-        };
-      }
-    }
     throw { status: 400, message: "El correo electr\xF3nico ya se encuentra registrado." };
   }
-  const passwordHash = await import_bcryptjs2.default.hash(password, 10);
+  const passwordHash = await import_bcryptjs2.default.hash(password, 12);
   const userId = `usr_${Date.now()}_${import_crypto.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const defaultAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200";
+  const fullDisplay = lastName ? `${name} ${lastName}` : name;
+  const handle = `@${fullDisplay.toLowerCase().replace(/[^a-z0-9]/g, "_").replace(/_+/g, "_").slice(0, 24)}_${import_crypto.default.randomBytes(2).toString("hex")}`;
+  const prefsJson = JSON.stringify({
+    theme: params.preferences?.theme || "night",
+    language: params.preferences?.language || "es",
+    emailNotifications: params.preferences?.emailNotifications ?? true,
+    pushNotifications: params.preferences?.pushNotifications ?? true,
+    biometricEnabled: params.preferences?.biometricEnabled ?? false,
+    rememberLastAccount: params.preferences?.rememberLastAccount ?? true
+  });
   await db.run(`
     INSERT INTO users (
-      id, name, email, password_hash, role, avatar, coins_balance, is_age_verified, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
+      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?)
   `, [
     userId,
     name,
+    lastName || null,
     email,
     passwordHash,
     safeRole,
-    defaultAvatar,
-    0,
-    // Saldo inicial real en 0 (sin monedas ficticias)
-    1,
+    DEFAULT_AVATAR,
+    handle,
+    now,
+    prefsJson,
     now,
     now
   ]);
@@ -2057,10 +2179,10 @@ async function registerUser(params) {
     `, [
       profileId,
       userId,
-      name,
-      defaultAvatar,
+      fullDisplay,
+      DEFAULT_AVATAR,
       JSON.stringify(["Tarot", "Astrolog\xEDa"]),
-      "Gu\xEDa espiritual profesional verificado en KABALY.",
+      "Gu\xEDa espiritual profesional en KABALY.",
       1,
       15,
       1.5,
@@ -2079,108 +2201,83 @@ async function registerUser(params) {
       now
     ]);
   }
-  const sessionToken = await createSession(userId, params.userAgent, params.ip);
-  const user = {
-    id: userId,
-    name,
-    email,
-    role: safeRole,
-    avatar: defaultAvatar,
-    coinsBalance: 0,
-    purchasedCoinsBalance: 0,
-    earningsCoinsBalance: 0,
-    isAgeVerified: true,
-    spentToday: 0,
-    spentThisWeek: 0,
-    createdAt: now
+  const sessionToken = await createSession(userId, params.userAgent, params.ip, params.platform);
+  const { code: verificationCode, rawToken: verificationToken } = await createEmailVerification(userId, email);
+  const createdRow = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  return {
+    user: mapRowToUserSessionData(createdRow),
+    sessionToken,
+    verificationCode,
+    verificationToken
   };
-  return { user, sessionToken };
 }
-async function socialLoginUser(params) {
+async function findOrCreateOAuthUser(params) {
   const db = await getDb();
-  const providerLower = (params.provider || "Google").toLowerCase();
-  const email = (params.email || `${providerLower}.user@kabaly.app`).trim().toLowerCase();
-  const displayName = (params.name || (params.provider === "Apple" ? "Usuario Apple Astral" : "Usuario Google Astral")).trim();
-  let row = await db.get("SELECT * FROM users WHERE LOWER(email) = ?", [email]);
+  const subCol = params.provider === "google" ? "google_sub" : "apple_sub";
+  const cleanEmail = (params.email || "").trim().toLowerCase();
   const now = (/* @__PURE__ */ new Date()).toISOString();
+  let row = await db.get(`SELECT * FROM users WHERE ${subCol} = ?`, [params.sub]);
+  let isNewUser = false;
+  if (!row && cleanEmail) {
+    row = await db.get("SELECT * FROM users WHERE LOWER(email) = ?", [cleanEmail]);
+    if (row) {
+      await db.run(
+        `UPDATE users SET ${subCol} = ?, email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END, last_login_at = ?, updated_at = ? WHERE id = ?`,
+        [params.sub, params.emailVerified ? 1 : 0, now, now, row.id]
+      );
+      row = await db.get("SELECT * FROM users WHERE id = ?", [row.id]);
+    }
+  }
   if (!row) {
-    const userId = `usr_${providerLower}_${Date.now()}_${import_crypto.default.randomBytes(3).toString("hex")}`;
-    const randomPassHash = await import_bcryptjs2.default.hash(import_crypto.default.randomBytes(16).toString("hex"), 10);
-    const defaultAvatar = params.provider === "Apple" ? "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200" : "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200";
-    const handle = `@${displayName.toLowerCase().replace(/[^a-z0-9_]/g, "") || providerLower}`;
+    isNewUser = true;
+    const effectiveEmail = cleanEmail || `${params.provider}_${params.sub.slice(0, 12)}@privaterelay.appleid.com`;
+    const firstName = (params.name || (params.provider === "apple" ? "Usuario Apple" : "Usuario Google")).trim();
+    const lastName = params.lastName ? params.lastName.trim() : null;
+    const userId = `usr_${params.provider}_${Date.now()}_${import_crypto.default.randomBytes(3).toString("hex")}`;
+    const randomPassHash = await import_bcryptjs2.default.hash(import_crypto.default.randomBytes(24).toString("hex"), 10);
+    const avatar = params.avatar || DEFAULT_AVATAR;
+    const handleBase = firstName.toLowerCase().replace(/[^a-z0-9]/g, "_").replace(/_+/g, "_") || params.provider;
+    const handle = `@${handleBase.slice(0, 18)}_${import_crypto.default.randomBytes(2).toString("hex")}`;
+    const prefsJson = JSON.stringify({
+      theme: "night",
+      language: "es",
+      emailNotifications: true,
+      pushNotifications: true,
+      biometricEnabled: false,
+      rememberLastAccount: true
+    });
     await db.run(
       `INSERT INTO users (
-        id, name, email, password_hash, role, avatar, handle, coins_balance, is_age_verified, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'cliente', ?, ?, 0, 1, ?, ?)`,
-      [userId, displayName, email, randomPassHash, defaultAvatar, handle, now, now]
+        id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
+        coins_balance, is_age_verified, last_login_at, preferences_json, ${subCol}, auth_provider, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'cliente', ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)`,
+      [
+        userId,
+        firstName,
+        lastName,
+        effectiveEmail,
+        params.emailVerified ? 1 : 1,
+        randomPassHash,
+        avatar,
+        handle,
+        now,
+        prefsJson,
+        params.sub,
+        params.provider,
+        now,
+        now
+      ]
     );
     row = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  } else {
+    await db.run(
+      `UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
+      [now, now, row.id]
+    );
+    row = await db.get("SELECT * FROM users WHERE id = ?", [row.id]);
   }
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-  const user = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || void 0,
-    moonSign: row.moon_sign || void 0,
-    risingSign: row.rising_sign || void 0,
-    rulingArcana: row.ruling_arcana || void 0,
-    spiritualGift: row.spiritual_gift || void 0,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance || 0,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today || 0,
-    spentThisWeek: row.spent_this_week || 0,
-    createdAt: row.created_at
-  };
-  return { user, sessionToken };
-}
-async function restoreSessionByUserIdOrEmail(params) {
-  const db = await getDb();
-  let row = null;
-  if (params.userId) {
-    row = await db.get("SELECT * FROM users WHERE id = ?", [params.userId]);
-  }
-  if (!row && params.email) {
-    row = await db.get("SELECT * FROM users WHERE LOWER(email) = ?", [params.email.trim().toLowerCase()]);
-  }
-  if (!row) return null;
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-  const user = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || void 0,
-    moonSign: row.moon_sign || void 0,
-    risingSign: row.rising_sign || void 0,
-    rulingArcana: row.ruling_arcana || void 0,
-    spiritualGift: row.spiritual_gift || void 0,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance || 0,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today || 0,
-    spentThisWeek: row.spent_this_week || 0,
-    createdAt: row.created_at
-  };
-  return { user, sessionToken };
+  const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  return { user: mapRowToUserSessionData(row), sessionToken, isNewUser };
 }
 async function loginUser(params) {
   const db = await getDb();
@@ -2240,49 +2337,31 @@ async function loginUser(params) {
     throw { status: 401, message: "Credenciales incorrectas. Verifique su correo y contrase\xF1a." };
   }
   await db.run("DELETE FROM login_attempts WHERE identifier = ?", [rateLimitIdentifier]);
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-  const user = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || void 0,
-    moonSign: row.moon_sign || void 0,
-    risingSign: row.rising_sign || void 0,
-    rulingArcana: row.ruling_arcana || void 0,
-    spiritualGift: row.spiritual_gift || void 0,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today,
-    spentThisWeek: row.spent_this_week,
-    createdAt: row.created_at
-  };
-  return { user, sessionToken };
+  const nowIso = now.toISOString();
+  await db.run("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?", [nowIso, nowIso, row.id]);
+  const updatedRow = await db.get("SELECT * FROM users WHERE id = ?", [row.id]);
+  const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  return { user: mapRowToUserSessionData(updatedRow || row), sessionToken };
 }
-async function createSession(userId, userAgent, ip) {
+async function createSession(userId, userAgent, ip, explicitPlatform) {
   const db = await getDb();
   const sessionToken = import_crypto.default.randomBytes(32).toString("hex");
   const now = /* @__PURE__ */ new Date();
   const expiresAt = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1e3);
+  const { deviceName, platform } = detectDeviceMeta(userAgent, explicitPlatform);
   await db.run(`
-    INSERT INTO sessions (id, user_id, expires_at, created_at, user_agent, ip)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (id, user_id, expires_at, created_at, last_active_at, user_agent, ip, device_name, platform)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     sessionToken,
     userId,
     expiresAt.toISOString(),
     now.toISOString(),
+    now.toISOString(),
     userAgent || null,
-    ip || null
+    ip || null,
+    deviceName,
+    platform
   ]);
   return sessionToken;
 }
@@ -2300,44 +2379,538 @@ async function getSessionUser(sessionToken) {
     await db.run("DELETE FROM sessions WHERE id = ?", [sessionToken]);
     return null;
   }
-  const row = await db.get(
-    "SELECT * FROM users WHERE id = ?",
-    [session.user_id]
-  );
+  const row = await db.get("SELECT * FROM users WHERE id = ?", [session.user_id]);
   if (!row) {
     await db.run("DELETE FROM sessions WHERE id = ?", [sessionToken]);
     return null;
   }
-  return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || void 0,
-    moonSign: row.moon_sign || void 0,
-    risingSign: row.rising_sign || void 0,
-    rulingArcana: row.ruling_arcana || void 0,
-    spiritualGift: row.spiritual_gift || void 0,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today,
-    spentThisWeek: row.spent_this_week,
-    createdAt: row.created_at
-  };
+  db.run("UPDATE sessions SET last_active_at = ? WHERE id = ?", [now.toISOString(), sessionToken]).catch(() => {
+  });
+  return mapRowToUserSessionData(row);
 }
 async function logoutUser(sessionToken) {
   if (!sessionToken) return;
   const db = await getDb();
   await db.run("DELETE FROM sessions WHERE id = ?", [sessionToken]);
+}
+async function listUserSessions(userId, currentToken) {
+  const db = await getDb();
+  const rows = await db.query(
+    "SELECT id, device_name, platform, ip, created_at, last_active_at, expires_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC",
+    [userId]
+  );
+  const now = /* @__PURE__ */ new Date();
+  return rows.filter((r) => new Date(r.expires_at) > now).map((r) => ({
+    id: r.id === currentToken ? "current" : `sess_${hashToken(r.id).slice(0, 16)}`,
+    isCurrent: r.id === currentToken,
+    deviceName: r.device_name || "Navegador / Dispositivo",
+    platform: r.platform || "web",
+    ip: r.ip ? String(r.ip).replace(/^::ffff:/, "") : "Desconocida",
+    createdAt: r.created_at,
+    lastActiveAt: r.last_active_at || r.created_at,
+    expiresAt: r.expires_at
+  }));
+}
+async function revokeUserSessionByPublicId(userId, publicId, currentToken) {
+  const db = await getDb();
+  const rows = await db.query("SELECT id FROM sessions WHERE user_id = ?", [userId]);
+  for (const r of rows) {
+    const computed = r.id === currentToken ? "current" : `sess_${hashToken(r.id).slice(0, 16)}`;
+    if (computed === publicId) {
+      await db.run("DELETE FROM sessions WHERE id = ? AND user_id = ?", [r.id, userId]);
+      return true;
+    }
+  }
+  return false;
+}
+async function revokeOtherUserSessions(userId, currentToken) {
+  const db = await getDb();
+  const result = await db.run("DELETE FROM sessions WHERE user_id = ? AND id != ?", [userId, currentToken]);
+  return result.changes || 0;
+}
+async function updateUserPreferences(userId, prefs) {
+  const db = await getDb();
+  const row = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  if (!row) throw { status: 404, message: "Usuario no encontrado." };
+  let currentPrefs = {};
+  if (row.preferences_json) {
+    try {
+      currentPrefs = JSON.parse(row.preferences_json);
+    } catch {
+    }
+  }
+  const merged = {
+    ...currentPrefs,
+    ...prefs
+  };
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.run(
+    "UPDATE users SET preferences_json = ?, is_private = ?, updated_at = ? WHERE id = ?",
+    [JSON.stringify(merged), merged.privateProfile ? 1 : row.is_private, now, userId]
+  );
+  const updated = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  return mapRowToUserSessionData(updated);
+}
+async function changeUserPassword(userId, currentPassword, newPassword) {
+  const db = await getDb();
+  if (!newPassword || newPassword.length < 8) {
+    throw { status: 400, message: "La nueva contrase\xF1a debe tener al menos 8 caracteres." };
+  }
+  const row = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  if (!row) throw { status: 404, message: "Usuario no encontrado." };
+  if (row.auth_provider === "email") {
+    const valid = await import_bcryptjs2.default.compare(currentPassword || "", row.password_hash);
+    if (!valid) {
+      throw { status: 401, message: "La contrase\xF1a actual no es correcta." };
+    }
+  } else if (currentPassword) {
+    const valid = await import_bcryptjs2.default.compare(currentPassword, row.password_hash);
+    if (!valid) {
+      throw { status: 401, message: "La contrase\xF1a actual no es correcta." };
+    }
+  }
+  const nextHash = await import_bcryptjs2.default.hash(newPassword, 12);
+  await db.run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", [nextHash, (/* @__PURE__ */ new Date()).toISOString(), userId]);
+}
+async function createEmailVerification(userId, email) {
+  const db = await getDb();
+  const code = String(import_crypto.default.randomInt(1e5, 999999));
+  const rawToken = import_crypto.default.randomBytes(24).toString("hex");
+  const id = `ev_${Date.now()}_${import_crypto.default.randomBytes(3).toString("hex")}`;
+  const now = /* @__PURE__ */ new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1e3);
+  await db.run("DELETE FROM email_verification_tokens WHERE user_id = ? AND used_at IS NULL", [userId]);
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, userId, email.toLowerCase(), hashToken(`${rawToken}|${code}`), expiresAt.toISOString(), now.toISOString()]
+  );
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${id}_c`, userId, email.toLowerCase(), hashToken(code), expiresAt.toISOString(), now.toISOString()]
+  );
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${id}_t`, userId, email.toLowerCase(), hashToken(rawToken), expiresAt.toISOString(), now.toISOString()]
+  );
+  return { code, rawToken };
+}
+async function confirmEmailVerification(tokenOrCode, userId) {
+  const db = await getDb();
+  const clean = (tokenOrCode || "").trim();
+  if (!clean) throw { status: 400, message: "C\xF3digo o token de verificaci\xF3n requerido." };
+  const tokenHash = hashToken(clean);
+  const now = /* @__PURE__ */ new Date();
+  const row = userId ? await db.get(
+    "SELECT * FROM email_verification_tokens WHERE token_hash = ? AND user_id = ? AND used_at IS NULL",
+    [tokenHash, userId]
+  ) : await db.get(
+    "SELECT * FROM email_verification_tokens WHERE token_hash = ? AND used_at IS NULL",
+    [tokenHash]
+  );
+  if (!row || new Date(row.expires_at) <= now) {
+    throw { status: 400, message: "El c\xF3digo o enlace de verificaci\xF3n es inv\xE1lido o ha expirado." };
+  }
+  const nowIso = now.toISOString();
+  await db.run("UPDATE email_verification_tokens SET used_at = ? WHERE user_id = ?", [nowIso, row.user_id]);
+  await db.run("UPDATE users SET email_verified = 1, updated_at = ? WHERE id = ?", [nowIso, row.user_id]);
+  const userRow = await db.get("SELECT * FROM users WHERE id = ?", [row.user_id]);
+  if (!userRow) throw { status: 404, message: "Usuario no encontrado." };
+  return mapRowToUserSessionData(userRow);
+}
+async function createPasswordReset(email) {
+  const db = await getDb();
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const userRow = await db.get("SELECT id, name, email FROM users WHERE LOWER(email) = ?", [cleanEmail]);
+  if (!userRow) return null;
+  const code = String(import_crypto.default.randomInt(1e5, 999999));
+  const rawToken = import_crypto.default.randomBytes(24).toString("hex");
+  const now = /* @__PURE__ */ new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1e3);
+  const baseId = `pr_${Date.now()}_${import_crypto.default.randomBytes(3).toString("hex")}`;
+  await db.run("DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL", [userRow.id]);
+  await db.run(
+    `INSERT INTO password_reset_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${baseId}_c`, userRow.id, userRow.email.toLowerCase(), hashToken(code), expiresAt.toISOString(), now.toISOString()]
+  );
+  await db.run(
+    `INSERT INTO password_reset_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${baseId}_t`, userRow.id, userRow.email.toLowerCase(), hashToken(rawToken), expiresAt.toISOString(), now.toISOString()]
+  );
+  return {
+    code,
+    rawToken,
+    user: { id: userRow.id, name: userRow.name, email: userRow.email }
+  };
+}
+async function confirmPasswordReset(params) {
+  const db = await getDb();
+  const clean = (params.tokenOrCode || "").trim();
+  if (!clean) throw { status: 400, message: "C\xF3digo o enlace de recuperaci\xF3n requerido." };
+  if (!params.newPassword || params.newPassword.length < 8) {
+    throw { status: 400, message: "La nueva contrase\xF1a debe tener al menos 8 caracteres." };
+  }
+  const tokenHash = hashToken(clean);
+  const now = /* @__PURE__ */ new Date();
+  const row = params.email ? await db.get(
+    "SELECT * FROM password_reset_tokens WHERE token_hash = ? AND LOWER(email) = ? AND used_at IS NULL",
+    [tokenHash, params.email.trim().toLowerCase()]
+  ) : await db.get(
+    "SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL",
+    [tokenHash]
+  );
+  if (!row || new Date(row.expires_at) <= now) {
+    throw { status: 400, message: "El c\xF3digo o enlace de recuperaci\xF3n es inv\xE1lido o ha expirado." };
+  }
+  const nextHash = await import_bcryptjs2.default.hash(params.newPassword, 12);
+  const nowIso = now.toISOString();
+  await db.run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", [nextHash, nowIso, row.user_id]);
+  await db.run("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ?", [nowIso, row.user_id]);
+  await db.run("DELETE FROM sessions WHERE user_id = ?", [row.user_id]);
+}
+async function deleteUserAccount(userId) {
+  const db = await getDb();
+  const safeDel = async (sql, params) => {
+    try {
+      await db.run(sql, params);
+    } catch {
+    }
+  };
+  await safeDel("DELETE FROM sessions WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM webauthn_credentials WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM email_verification_tokens WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM password_reset_tokens WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM user_workspace_items WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM follows WHERE follower_id = ? OR following_id = ?", [userId, userId]);
+  await safeDel("DELETE FROM post_likes WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM saved_posts WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM stories WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM profile_highlights WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM notifications WHERE user_id = ? OR actor_id = ?", [userId, userId]);
+  await safeDel("DELETE FROM videos WHERE tarotista_id = ?", [userId]);
+  await safeDel("DELETE FROM tarotista_profiles WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM users WHERE id = ?", [userId]);
+}
+
+// src/auth/oauthService.ts
+var import_crypto2 = __toESM(require("crypto"), 1);
+var import_jose = require("jose");
+init_database();
+var GOOGLE_JWKS = (0, import_jose.createRemoteJWKSet)(new URL("https://www.googleapis.com/oauth2/v3/certs"));
+var APPLE_JWKS = (0, import_jose.createRemoteJWKSet)(new URL("https://appleid.apple.com/auth/keys"));
+function getOAuthConfigStatus() {
+  const googleClientId = process.env.GOOGLE_CLIENT_ID || "";
+  const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
+  const appleClientId = process.env.APPLE_CLIENT_ID || "";
+  const appleBundleId = process.env.APPLE_BUNDLE_ID || "com.kabaly.app";
+  const appleTeamId = process.env.APPLE_TEAM_ID || "";
+  const appleKeyId = process.env.APPLE_KEY_ID || "";
+  const applePrivateKey = process.env.APPLE_PRIVATE_KEY || "";
+  return {
+    googleConfigured: Boolean(googleClientId && !googleClientId.includes("TU_") && googleClientSecret && !googleClientSecret.includes("TU_")),
+    googleClientId: googleClientId && !googleClientId.includes("TU_") ? googleClientId : void 0,
+    appleConfigured: Boolean(
+      appleClientId && !appleClientId.includes("TU_") && appleTeamId && !appleTeamId.includes("TU_") && appleKeyId && !appleKeyId.includes("TU_") && applePrivateKey && !applePrivateKey.includes("TU_")
+    ),
+    appleClientId: appleClientId && !appleClientId.includes("TU_") ? appleClientId : void 0,
+    appleBundleId
+  };
+}
+async function createOAuthState(provider, platform = "web", redirectTo = "/") {
+  const db = await getDb();
+  const state = import_crypto2.default.randomBytes(24).toString("hex");
+  const codeVerifier = import_crypto2.default.randomBytes(32).toString("base64url");
+  const now = /* @__PURE__ */ new Date();
+  const expiresAt = new Date(now.getTime() + 15 * 60 * 1e3);
+  await db.run(
+    `INSERT INTO oauth_states (state, provider, code_verifier, redirect_to, platform, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [state, provider, codeVerifier, redirectTo, platform, expiresAt.toISOString(), now.toISOString()]
+  );
+  return { state, codeVerifier };
+}
+async function consumeOAuthState(state, provider) {
+  const db = await getDb();
+  const row = await db.get(
+    "SELECT * FROM oauth_states WHERE state = ? AND provider = ?",
+    [state, provider]
+  );
+  if (!row) {
+    throw { status: 400, message: "Estado OAuth inv\xE1lido o expirado. Int\xE9ntalo de nuevo." };
+  }
+  await db.run("DELETE FROM oauth_states WHERE state = ?", [state]);
+  if (new Date(row.expires_at) <= /* @__PURE__ */ new Date()) {
+    throw { status: 400, message: "La solicitud de inicio de sesi\xF3n ha caducado. Int\xE9ntalo de nuevo." };
+  }
+  return row;
+}
+async function buildGoogleAuthUrl(baseUrl, platform = "web") {
+  const cfg = getOAuthConfigStatus();
+  if (!cfg.googleConfigured || !cfg.googleClientId) {
+    throw {
+      status: 503,
+      message: "Google OAuth no est\xE1 configurado en el servidor todav\xEDa. Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET."
+    };
+  }
+  const { state, codeVerifier } = await createOAuthState("google", platform);
+  const codeChallenge = import_crypto2.default.createHash("sha256").update(codeVerifier).digest("base64url");
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${baseUrl}/api/auth/google/callback`;
+  const params = new URLSearchParams({
+    client_id: cfg.googleClientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+    access_type: "offline",
+    prompt: "select_account"
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+async function verifyGoogleIdToken(idToken) {
+  const googleClientId = process.env.GOOGLE_CLIENT_ID;
+  if (!googleClientId || googleClientId.includes("TU_")) {
+    throw { status: 503, message: "GOOGLE_CLIENT_ID no est\xE1 configurado en el servidor." };
+  }
+  const { payload } = await (0, import_jose.jwtVerify)(idToken, GOOGLE_JWKS, {
+    issuer: ["https://accounts.google.com", "accounts.google.com"],
+    audience: googleClientId
+  });
+  if (!payload.sub || !payload.email) {
+    throw { status: 401, message: "Token de Google inv\xE1lido o sin correo electr\xF3nico." };
+  }
+  return {
+    sub: String(payload.sub),
+    email: String(payload.email).toLowerCase(),
+    emailVerified: Boolean(payload.email_verified),
+    name: String(payload.given_name || payload.name || "Usuario Google"),
+    lastName: payload.family_name ? String(payload.family_name) : void 0,
+    avatar: payload.picture ? String(payload.picture) : void 0
+  };
+}
+async function exchangeGoogleCode(code, state, baseUrl) {
+  const stateRow = await consumeOAuthState(state, "google");
+  const clientId = process.env.GOOGLE_CLIENT_ID || "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${baseUrl}/api/auth/google/callback`;
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+      code_verifier: stateRow.code_verifier || ""
+    })
+  });
+  const tokenData = await tokenRes.json();
+  if (!tokenRes.ok || !tokenData.id_token) {
+    throw { status: 401, message: tokenData.error_description || "No se pudo validar el acceso con Google." };
+  }
+  const profile = await verifyGoogleIdToken(tokenData.id_token);
+  return { profile, platform: stateRow.platform || "web" };
+}
+async function generateAppleClientSecret() {
+  const teamId = process.env.APPLE_TEAM_ID || "";
+  const clientId = process.env.APPLE_CLIENT_ID || "";
+  const keyId = process.env.APPLE_KEY_ID || "";
+  const rawPrivateKey = (process.env.APPLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
+  if (!teamId || !clientId || !keyId || !rawPrivateKey) {
+    throw { status: 503, message: "Sign in with Apple no est\xE1 configurado completamente en el servidor." };
+  }
+  const privateKey = await (0, import_jose.importPKCS8)(rawPrivateKey, "ES256");
+  return new import_jose.SignJWT({}).setProtectedHeader({ alg: "ES256", kid: keyId }).setIssuer(teamId).setSubject(clientId).setAudience("https://appleid.apple.com").setIssuedAt().setExpirationTime("10m").sign(privateKey);
+}
+async function buildAppleAuthUrl(baseUrl, platform = "web") {
+  const cfg = getOAuthConfigStatus();
+  if (!cfg.appleConfigured || !cfg.appleClientId) {
+    throw {
+      status: 503,
+      message: "Sign in with Apple no est\xE1 configurado en el servidor todav\xEDa. Configura APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID y APPLE_PRIVATE_KEY."
+    };
+  }
+  const { state } = await createOAuthState("apple", platform);
+  const redirectUri = process.env.APPLE_REDIRECT_URI || `${baseUrl}/api/auth/apple/callback`;
+  const params = new URLSearchParams({
+    client_id: cfg.appleClientId,
+    redirect_uri: redirectUri,
+    response_type: "code id_token",
+    response_mode: "form_post",
+    scope: "name email",
+    state
+  });
+  return `https://appleid.apple.com/auth/authorize?${params.toString()}`;
+}
+async function verifyAppleIdentityToken(identityToken, userInfo) {
+  const allowedAudiences = [
+    process.env.APPLE_CLIENT_ID,
+    process.env.APPLE_BUNDLE_ID || "com.kabaly.app"
+  ].filter((v) => Boolean(v && !v.includes("TU_")));
+  if (allowedAudiences.length === 0) {
+    throw { status: 503, message: "APPLE_CLIENT_ID o APPLE_BUNDLE_ID no est\xE1 configurado en el servidor." };
+  }
+  const { payload } = await (0, import_jose.jwtVerify)(identityToken, APPLE_JWKS, {
+    issuer: "https://appleid.apple.com",
+    audience: allowedAudiences
+  });
+  if (!payload.sub) {
+    throw { status: 401, message: "Token de Apple inv\xE1lido." };
+  }
+  const email = (payload.email ? String(payload.email) : userInfo?.email || "").toLowerCase();
+  const isPrivateRelay = email.endsWith("@privaterelay.appleid.com") || payload.is_private_email === true || payload.is_private_email === "true";
+  return {
+    sub: String(payload.sub),
+    email,
+    emailVerified: payload.email_verified === true || payload.email_verified === "true",
+    isPrivateRelay,
+    name: userInfo?.firstName || void 0,
+    lastName: userInfo?.lastName || void 0
+  };
+}
+async function exchangeAppleCode(code, state, baseUrl, rawUserJson) {
+  const stateRow = await consumeOAuthState(state, "apple");
+  const clientId = process.env.APPLE_CLIENT_ID || "";
+  const redirectUri = process.env.APPLE_REDIRECT_URI || `${baseUrl}/api/auth/apple/callback`;
+  const clientSecret = await generateAppleClientSecret();
+  const tokenRes = await fetch("https://appleid.apple.com/auth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: redirectUri
+    })
+  });
+  const tokenData = await tokenRes.json();
+  if (!tokenRes.ok || !tokenData.id_token) {
+    throw { status: 401, message: tokenData.error_description || tokenData.error || "No se pudo validar el acceso con Apple." };
+  }
+  let parsedUser;
+  if (rawUserJson) {
+    try {
+      const u = JSON.parse(rawUserJson);
+      parsedUser = {
+        firstName: u?.name?.firstName,
+        lastName: u?.name?.lastName,
+        email: u?.email
+      };
+    } catch {
+    }
+  }
+  const profile = await verifyAppleIdentityToken(tokenData.id_token, parsedUser);
+  return { profile, platform: stateRow.platform || "web" };
+}
+
+// src/services/workspaceService.ts
+var import_crypto3 = __toESM(require("crypto"), 1);
+init_database();
+function mapWorkspaceRow(r) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    itemType: r.item_type,
+    title: r.title,
+    content: r.content || void 0,
+    category: r.category || void 0,
+    eventDate: r.event_date || void 0,
+    fileUrl: r.file_url || void 0,
+    status: r.status || "active",
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+async function listUserWorkspaceItems(userId, itemType) {
+  const db = await getDb();
+  const rows = itemType ? await db.query(
+    "SELECT * FROM user_workspace_items WHERE user_id = ? AND item_type = ? ORDER BY updated_at DESC",
+    [userId, itemType]
+  ) : await db.query(
+    "SELECT * FROM user_workspace_items WHERE user_id = ? ORDER BY updated_at DESC",
+    [userId]
+  );
+  return rows.map(mapWorkspaceRow);
+}
+async function createUserWorkspaceItem(userId, params) {
+  const db = await getDb();
+  const allowedTypes = /* @__PURE__ */ new Set(["project", "calendar", "content", "file", "history"]);
+  if (!allowedTypes.has(params.itemType)) {
+    throw { status: 400, message: "Tipo de elemento privado inv\xE1lido." };
+  }
+  const title = (params.title || "").trim();
+  if (!title) {
+    throw { status: 400, message: "El t\xEDtulo es obligatorio." };
+  }
+  const id = `ws_${Date.now()}_${import_crypto3.default.randomBytes(4).toString("hex")}`;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.run(
+    `INSERT INTO user_workspace_items (
+      id, user_id, item_type, title, content, category, event_date, file_url, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      userId,
+      params.itemType,
+      title,
+      params.content || null,
+      params.category || null,
+      params.eventDate || null,
+      params.fileUrl || null,
+      params.status || "active",
+      now,
+      now
+    ]
+  );
+  const row = await db.get("SELECT * FROM user_workspace_items WHERE id = ? AND user_id = ?", [id, userId]);
+  return mapWorkspaceRow(row);
+}
+async function updateUserWorkspaceItem(userId, itemId, params) {
+  const db = await getDb();
+  const existing = await db.get("SELECT * FROM user_workspace_items WHERE id = ?", [itemId]);
+  if (!existing) {
+    throw { status: 404, message: "Elemento no encontrado." };
+  }
+  if (existing.user_id !== userId) {
+    throw { status: 403, message: "Acceso denegado: este elemento pertenece a otro usuario." };
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.run(
+    `UPDATE user_workspace_items
+     SET title = ?, content = ?, category = ?, event_date = ?, status = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+    [
+      params.title !== void 0 ? params.title.trim() : existing.title,
+      params.content !== void 0 ? params.content : existing.content,
+      params.category !== void 0 ? params.category : existing.category,
+      params.eventDate !== void 0 ? params.eventDate : existing.event_date,
+      params.status !== void 0 ? params.status : existing.status,
+      now,
+      itemId,
+      userId
+    ]
+  );
+  const updated = await db.get("SELECT * FROM user_workspace_items WHERE id = ? AND user_id = ?", [itemId, userId]);
+  return mapWorkspaceRow(updated);
+}
+async function deleteUserWorkspaceItem(userId, itemId) {
+  const db = await getDb();
+  const existing = await db.get("SELECT * FROM user_workspace_items WHERE id = ?", [itemId]);
+  if (!existing) {
+    throw { status: 404, message: "Elemento no encontrado." };
+  }
+  if (existing.user_id !== userId) {
+    throw { status: 403, message: "Acceso denegado: no puedes eliminar elementos de otro usuario." };
+  }
+  await db.run("DELETE FROM user_workspace_items WHERE id = ? AND user_id = ?", [itemId, userId]);
 }
 
 // src/auth/authMiddleware.ts
@@ -2405,7 +2978,7 @@ function clearSessionCookie(res) {
 }
 
 // src/db/repo.ts
-var import_crypto2 = __toESM(require("crypto"), 1);
+var import_crypto4 = __toESM(require("crypto"), 1);
 init_database();
 function mapVideoRow(r) {
   return {
@@ -2533,7 +3106,7 @@ async function createPost(params) {
       return { post: mapVideoRow(existing), wasExisting: true };
     }
   }
-  const id = `vid_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const id = `vid_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const isPrem = !!params.isPremium;
   const price = isPrem && typeof params.priceCoins === "number" && params.priceCoins > 0 ? Math.floor(params.priceCoins) : null;
@@ -2822,7 +3395,7 @@ async function addPostLike(videoId, userId) {
   }
   const existing = await db.get("SELECT id FROM post_likes WHERE video_id = ? AND user_id = ?", [videoId, userId]);
   if (!existing) {
-    const likeId = `like_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const likeId = `like_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO post_likes (id, video_id, user_id, created_at) VALUES (?, ?, ?, ?)", [
       likeId,
       videoId,
@@ -2885,7 +3458,7 @@ async function createComment(params) {
     finalParentId = parent.parent_id ? parent.parent_id : parent.id;
     parentAuthorId = parent.author_id;
   }
-  const commentId = `cmt_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const commentId = `cmt_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(`
     INSERT INTO comments (id, video_id, author_id, author_name, author_avatar, parent_id, content, is_deleted, created_at, updated_at)
@@ -3070,7 +3643,7 @@ async function followUser(followerId, followingId) {
   }
   const existing = await db.get("SELECT id FROM follows WHERE follower_id = ? AND following_id = ?", [followerId, followingId]);
   if (!existing) {
-    const followId = `flw_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const followId = `flw_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)", [
       followId,
       followerId,
@@ -3185,7 +3758,7 @@ async function savePost(userId, videoId) {
   }
   const existing = await db.get("SELECT id FROM saved_posts WHERE user_id = ? AND video_id = ?", [userId, videoId]);
   if (!existing) {
-    const saveId = `sav_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const saveId = `sav_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO saved_posts (id, user_id, video_id, created_at) VALUES (?, ?, ?, ?)", [
       saveId,
       userId,
@@ -3217,7 +3790,7 @@ async function getUserSavedPosts(userId) {
 }
 async function createStory(params) {
   const db = await getDb();
-  const storyId = `sty_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const storyId = `sty_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = /* @__PURE__ */ new Date();
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1e3).toISOString();
@@ -3355,7 +3928,7 @@ async function recordStoryView(storyId, userId, userName, userAvatar) {
   }
   const existing = await db.get("SELECT id FROM story_views WHERE story_id = ? AND user_id = ?", [storyId, userId]);
   if (!existing) {
-    const viewId = `stv_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const viewId = `stv_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO story_views (id, story_id, user_id, user_name, user_avatar, viewed_at) VALUES (?, ?, ?, ?, ?, ?)", [
       viewId,
       storyId,
@@ -3409,7 +3982,7 @@ async function getOrCreateConversation(currentUserId, targetUserId) {
   );
   const now = (/* @__PURE__ */ new Date()).toISOString();
   if (!convRow) {
-    const convId = `conv_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const convId = `conv_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     try {
       await db.run(
         "INSERT INTO conversations (id, user_a_id, user_b_id, last_message_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -3668,7 +4241,7 @@ async function sendChatMessage(params) {
     throw { status: 400, message: "El mensaje no puede exceder los 2000 caracteres." };
   }
   const cleanContent = rawText.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "").replace(/<[^>]+>/g, "").trim();
-  const msgId = `msg_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const msgId = `msg_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO messages (
@@ -3737,7 +4310,7 @@ async function blockUser(blockerId, targetUserId) {
   if (!target) {
     throw { status: 404, message: "Usuario no encontrado." };
   }
-  const blockId = `blk_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const blockId = `blk_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     "INSERT OR IGNORE INTO user_blocks (id, blocker_id, blocked_id, created_at) VALUES (?, ?, ?, ?)",
@@ -3780,7 +4353,7 @@ async function reportMessage(params) {
   if (!conv || conv.user_a_id !== params.reporterId && conv.user_b_id !== params.reporterId) {
     throw { status: 403, message: "No autorizado para reportar este mensaje." };
   }
-  const reportId = `mrp_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const reportId = `mrp_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO message_reports (
@@ -3826,7 +4399,7 @@ async function getReportedMessages(adminUserId) {
 }
 async function createChatAttachment(params) {
   const db = await getDb();
-  const attachId = `att_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const attachId = `att_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     "INSERT INTO chat_attachments (id, user_id, filename, original_name, mime_type, size, is_claimed, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
@@ -3869,7 +4442,7 @@ async function getTotalUnreadMessagesCount(userId) {
 async function createNotification(params) {
   if (!params.userId || params.userId === params.actorId) return;
   const db = await getDb();
-  const id = `not_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const id = `not_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   await db.run(
     `INSERT INTO notifications (id, user_id, actor_id, actor_name, actor_avatar, type, reference_id, message, is_read, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
@@ -3942,7 +4515,7 @@ async function getUserHighlights(userId) {
 }
 async function createProfileHighlight(params) {
   const db = await getDb();
-  const id = `hl_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+  const id = `hl_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const safeTitle = (params.title || "Aura").trim().slice(0, 32);
   const safeMedia = (params.mediaUrl || "").trim();
@@ -3992,7 +4565,7 @@ async function toggleCommentLike(commentId, userId) {
     await db.run("DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?", [commentId, userId]);
     isLiked = false;
   } else {
-    const id = `cml_${Date.now()}_${import_crypto2.default.randomBytes(4).toString("hex")}`;
+    const id = `cml_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO comment_likes (id, comment_id, user_id, created_at) VALUES (?, ?, ?, ?)", [
       id,
       commentId,
@@ -4090,7 +4663,7 @@ async function applyForTarotistaKyc(userId, params) {
   const safePriceEur = Number((safePriceCoins * 0.1).toFixed(2));
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const existing = await db.get("SELECT id FROM tarotista_profiles WHERE user_id = ?", [userId]);
-  let profileId = existing ? existing.id : `tar_${Date.now()}_${import_crypto2.default.randomBytes(3).toString("hex")}`;
+  let profileId = existing ? existing.id : `tar_${Date.now()}_${import_crypto4.default.randomBytes(3).toString("hex")}`;
   if (existing) {
     await db.run(
       `UPDATE tarotista_profiles
@@ -4197,7 +4770,7 @@ async function togglePinComment(commentId, userId, isAdmin = false) {
 var import_multer = __toESM(require("multer"), 1);
 var import_path2 = __toESM(require("path"), 1);
 var import_fs2 = __toESM(require("fs"), 1);
-var import_crypto3 = __toESM(require("crypto"), 1);
+var import_crypto5 = __toESM(require("crypto"), 1);
 var UPLOADS_DIR = import_path2.default.join(process.cwd(), "uploads");
 if (!import_fs2.default.existsSync(UPLOADS_DIR)) {
   import_fs2.default.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -4208,7 +4781,7 @@ var storage = import_multer.default.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = import_path2.default.extname(file.originalname).toLowerCase();
-    const uniqueSuffix = `${Date.now()}_${import_crypto3.default.randomBytes(6).toString("hex")}`;
+    const uniqueSuffix = `${Date.now()}_${import_crypto5.default.randomBytes(6).toString("hex")}`;
     cb(null, `media_${uniqueSuffix}${ext}`);
   }
 });
@@ -4251,7 +4824,7 @@ var privateChatStorage = import_multer.default.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = import_path2.default.extname(file.originalname).toLowerCase();
-    const uniqueSuffix = `${Date.now()}_${import_crypto3.default.randomBytes(8).toString("hex")}`;
+    const uniqueSuffix = `${Date.now()}_${import_crypto5.default.randomBytes(8).toString("hex")}`;
     cb(null, `chat_att_${uniqueSuffix}${ext}`);
   }
 });
@@ -4345,7 +4918,7 @@ var initialGifts = [
 
 // src/services/stripeService.ts
 var import_stripe = __toESM(require("stripe"), 1);
-var import_crypto4 = __toESM(require("crypto"), 1);
+var import_crypto6 = __toESM(require("crypto"), 1);
 init_database();
 var STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || "";
 var STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || "";
@@ -4492,8 +5065,8 @@ async function createCoinOrderAndCheckoutSession(params) {
     throw { status: 422, message: limitCheck.reason };
   }
   const now = /* @__PURE__ */ new Date();
-  const orderId = `ord_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
-  const orderNumber = `KB-${Date.now().toString().slice(-6)}-${import_crypto4.default.randomBytes(2).toString("hex").toUpperCase()}`;
+  const orderId = `ord_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+  const orderNumber = `KB-${Date.now().toString().slice(-6)}-${import_crypto6.default.randomBytes(2).toString("hex").toUpperCase()}`;
   const expiresAt = new Date(now.getTime() + 30 * 60 * 1e3);
   await db.run(
     `INSERT INTO coin_orders (
@@ -4514,7 +5087,7 @@ async function createCoinOrderAndCheckoutSession(params) {
       expiresAt.toISOString()
     ]
   );
-  let sessionId = `sess_${Date.now()}_${import_crypto4.default.randomBytes(6).toString("hex")}`;
+  let sessionId = `sess_${Date.now()}_${import_crypto6.default.randomBytes(6).toString("hex")}`;
   let checkoutUrl = `${params.originUrl}/wallet?order_id=${orderId}&session_id=${sessionId}`;
   if (stripeClient && STRIPE_SECRET_KEY.startsWith("sk_test_")) {
     try {
@@ -4719,7 +5292,7 @@ async function processStripeWebhookEvent(rawEvent) {
         order.user_id
       ]
     );
-    const ledgerId = `tx_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
     const desc = isLatePayment ? `Recarga tard\xEDa confirmada: ${order.coins} monedas (${order.package_name} #${order.order_number})` : `Recarga de monedas: ${order.coins} monedas (${order.package_name} #${order.order_number})`;
     await db.run(
       `INSERT INTO ledger (
@@ -4795,7 +5368,7 @@ async function processStripeWebhookEvent(rawEvent) {
          WHERE id = ?`,
         [newBalance, coinsDeducted, requiresManualReview ? 1 : 0, now, order.user_id]
       );
-      const compLedgerId = `comp_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+      const compLedgerId = `comp_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT INTO ledger (
           id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -4813,7 +5386,7 @@ async function processStripeWebhookEvent(rawEvent) {
           now
         ]
       );
-      const disputeId = `rfd_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+      const disputeId = `rfd_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT OR IGNORE INTO refund_disputes (
           id, order_id, user_id, stripe_refund_id, amount_cents,
@@ -4952,7 +5525,7 @@ async function updateUserSpendingLimits(userId, dailyEur, weeklyEur) {
 init_consultationService();
 
 // src/services/giftAndUnlockService.ts
-var import_crypto6 = __toESM(require("crypto"), 1);
+var import_crypto8 = __toESM(require("crypto"), 1);
 init_database();
 async function getGiftCatalog() {
   const db = await getDb();
@@ -5109,8 +5682,8 @@ async function sendStreamGift(params) {
   }
   const platformFee = Math.round(costCoins * (commissionPercentage / 100));
   const tarotistaEarnings = costCoins - platformFee;
-  const txId = `tx_gift_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
-  const eventId = `evt_gift_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+  const txId = `tx_gift_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
+  const eventId = `evt_gift_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run("BEGIN TRANSACTION");
   try {
@@ -5350,7 +5923,7 @@ async function unlockExclusivePost(params) {
   }
   const platformFee = Math.round(priceCoins * (commissionPercentage / 100));
   const tarotistaEarnings = priceCoins - platformFee;
-  const unlockId = `unl_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+  const unlockId = `unl_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run("BEGIN TRANSACTION");
   try {
@@ -5669,7 +6242,7 @@ async function withdrawPost(params) {
 
 // src/services/storageService.ts
 var import_fs3 = __toESM(require("fs"), 1);
-var import_crypto7 = __toESM(require("crypto"), 1);
+var import_crypto9 = __toESM(require("crypto"), 1);
 function parseCloudinaryConfig() {
   if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET && process.env.CLOUDINARY_CLOUD_NAME !== "TU_CLOUD_NAME") {
     return {
@@ -5704,7 +6277,7 @@ async function processUploadedMedia(localFilePath, localPublicPath, folder = "ka
   try {
     const timestamp = Math.floor(Date.now() / 1e3).toString();
     const paramsToSign = `folder=${folder}&timestamp=${timestamp}${config.apiSecret}`;
-    const signature = import_crypto7.default.createHash("sha1").update(paramsToSign).digest("hex");
+    const signature = import_crypto9.default.createHash("sha1").update(paramsToSign).digest("hex");
     const fileBuffer = await import_fs3.default.promises.readFile(localFilePath);
     const base64Data = `data:application/octet-stream;base64,${fileBuffer.toString("base64")}`;
     const formBody = new URLSearchParams();
@@ -6220,6 +6793,38 @@ var EmailTemplates = {
 
       <p style="font-size: 12px; color: #8F8796;">Recibir\xE1s un nuevo correo en cuanto el pago sea emitido por nuestra entidad financiera.</p>
     `)
+  }),
+  verifyEmail: (data) => ({
+    subject: "\u2726 Verifica tu correo electr\xF3nico en KABALY",
+    html: getEmailBaseLayout("Verifica tu correo electr\xF3nico", `
+      <span class="badge">Verificaci\xF3n de Cuenta</span>
+      <h1>Confirma tu direcci\xF3n de correo, ${data.name}</h1>
+      <p>Para proteger tu cuenta, habilitar la sincronizaci\xF3n segura y recuperar el acceso si lo necesitas, verifica tu correo electr\xF3nico.</p>
+      <div class="card-box" style="text-align:center;">
+        <p style="margin:0 0 6px 0; font-size:12px; color:#A7A7A7;">Tu c\xF3digo de verificaci\xF3n:</p>
+        <p style="margin:0; font-size:26px; font-weight:800; letter-spacing:6px; color:#D4AF37;">${data.code}</p>
+      </div>
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="${data.verifyUrl}" class="btn">Verificar mi correo ahora</a>
+      </div>
+      <p style="font-size: 12px; color: #8F8796; margin-top: 16px;">Este enlace y c\xF3digo caducan en 24 horas. Si no creaste esta cuenta, puedes ignorar este mensaje.</p>
+    `)
+  }),
+  passwordReset: (data) => ({
+    subject: "\u{1F510} Recuperaci\xF3n de contrase\xF1a en KABALY",
+    html: getEmailBaseLayout("Recuperar contrase\xF1a", `
+      <span class="badge">Seguridad de Cuenta</span>
+      <h1>Solicitud de nueva contrase\xF1a</h1>
+      <p>Hola <strong>${data.name}</strong>, hemos recibido una solicitud para restablecer la contrase\xF1a de tu cuenta en KABALY.</p>
+      <div class="card-box" style="text-align:center;">
+        <p style="margin:0 0 6px 0; font-size:12px; color:#A7A7A7;">C\xF3digo de recuperaci\xF3n (v\xE1lido 30 minutos):</p>
+        <p style="margin:0; font-size:26px; font-weight:800; letter-spacing:6px; color:#D4AF37;">${data.code}</p>
+      </div>
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="${data.resetUrl}" class="btn">Restablecer Contrase\xF1a</a>
+      </div>
+      <p style="font-size: 12px; color: #8F8796; margin-top: 16px;">Si no solicitaste este cambio, tu cuenta sigue protegida y no es necesario realizar ninguna acci\xF3n.</p>
+    `)
   })
 };
 async function sendKabalyEmail(payload) {
@@ -6279,11 +6884,50 @@ async function createServerApp() {
   }
   const app = (0, import_express.default)();
   app.set("trust proxy", 1);
+  app.use((req2, res, next) => {
+    const origin = req2.headers.origin;
+    const allowedOrigins = /* @__PURE__ */ new Set([
+      process.env.APP_URL || "",
+      "capacitor://localhost",
+      "ionic://localhost",
+      "http://localhost",
+      "http://localhost:3001",
+      "http://localhost:5173"
+    ]);
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Kabaly-Session, Idempotency-Key");
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (req2.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+  app.get("/.well-known/apple-app-site-association", (_req, res) => {
+    const teamId = process.env.APPLE_TEAM_ID && !process.env.APPLE_TEAM_ID.includes("TU_") ? process.env.APPLE_TEAM_ID : "TEAM_ID_PENDIENTE";
+    const bundleId = process.env.APPLE_BUNDLE_ID || "com.kabaly.app";
+    const appId = `${teamId}.${bundleId}`;
+    res.json({
+      applinks: {
+        apps: [],
+        details: [{ appID: appId, paths: ["/auth/*", "/reset-password*", "/verify-email*", "/?post=*"] }]
+      },
+      webcredentials: {
+        apps: [appId]
+      }
+    });
+  });
   app.use(import_express.default.json({
     verify: (req2, _res, buf) => {
       req2.rawBody = buf;
     }
   }));
+  app.use(import_express.default.urlencoded({ extended: true }));
   app.use((0, import_cookie_parser.default)());
   app.use(attachUserMiddleware);
   const uploadsDir = import_path3.default.join(process.cwd(), "uploads");
@@ -6309,30 +6953,49 @@ async function createServerApp() {
     }
     next();
   });
+  const getPublicBaseUrl = (req2) => {
+    if (process.env.APP_URL && !process.env.APP_URL.includes("localhost")) {
+      return process.env.APP_URL.replace(/\/$/, "");
+    }
+    const proto = req2.headers["x-forwarded-proto"] || req2.protocol || "http";
+    const host = req2.headers["x-forwarded-host"] || req2.headers.host || "localhost:3001";
+    return `${proto}://${host}`;
+  };
+  app.get("/api/auth/providers", (_req, res) => {
+    res.json(getOAuthConfigStatus());
+  });
   app.post("/api/auth/register", async (req2, res) => {
     try {
-      const { name, email, password, role, isAgeVerified } = req2.body;
-      const { user, sessionToken } = await registerUser({
+      const { name, lastName, email, password, role, isAgeVerified, preferences, platform } = req2.body;
+      const { user, sessionToken, verificationCode, verificationToken } = await registerUser({
         name,
+        lastName,
         email,
         password,
         role,
         isAgeVerified: !!isAgeVerified,
+        preferences,
         userAgent: req2.headers["user-agent"],
-        ip: req2.ip
+        ip: req2.ip,
+        platform
       });
       setSessionCookie(res, sessionToken);
       try {
+        const baseUrl = getPublicBaseUrl(req2);
+        const verifyUrl = `${baseUrl}/?verify_token=${encodeURIComponent(verificationToken)}`;
         const tpl = EmailTemplates.welcomeUser({
           name: user.name,
           email: user.email,
           role: user.role
         });
-        sendKabalyEmail({
-          to: user.email,
-          subject: tpl.subject,
-          html: tpl.html
-        }).catch(() => {
+        sendKabalyEmail({ to: user.email, subject: tpl.subject, html: tpl.html }).catch(() => {
+        });
+        const verifyTpl = EmailTemplates.verifyEmail({
+          name: user.name,
+          verifyUrl,
+          code: verificationCode
+        });
+        sendKabalyEmail({ to: user.email, subject: verifyTpl.subject, html: verifyTpl.html }).catch(() => {
         });
       } catch {
       }
@@ -6344,12 +7007,13 @@ async function createServerApp() {
   });
   app.post("/api/auth/login", async (req2, res) => {
     try {
-      const { email, password } = req2.body;
+      const { email, password, platform } = req2.body;
       const { user, sessionToken } = await loginUser({
         email,
         password,
         userAgent: req2.headers["user-agent"],
-        ip: req2.ip
+        ip: req2.ip,
+        platform
       });
       setSessionCookie(res, sessionToken);
       res.json({ success: true, user, sessionToken });
@@ -6358,41 +7022,280 @@ async function createServerApp() {
       res.status(status).json({ error: err.message || "Error al iniciar sesi\xF3n." });
     }
   });
-  app.post("/api/auth/social", async (req2, res) => {
+  app.get("/api/auth/google", async (req2, res) => {
     try {
-      const { provider, email, name } = req2.body || {};
-      const { user, sessionToken } = await socialLoginUser({
-        provider: provider === "Apple" ? "Apple" : "Google",
-        email,
-        name,
+      const platform = String(req2.query.platform || "web");
+      const authUrl = await buildGoogleAuthUrl(getPublicBaseUrl(req2), platform);
+      res.redirect(authUrl);
+    } catch (err) {
+      const msg = encodeURIComponent(err.message || "Google OAuth no configurado.");
+      res.redirect(`/?auth_error=${msg}`);
+    }
+  });
+  app.get("/api/auth/google/callback", async (req2, res) => {
+    try {
+      const code = String(req2.query.code || "");
+      const state = String(req2.query.state || "");
+      if (!code || !state) {
+        return res.redirect(`/?auth_error=${encodeURIComponent("Autorizaci\xF3n de Google cancelada.")}`);
+      }
+      const { profile, platform } = await exchangeGoogleCode(code, state, getPublicBaseUrl(req2));
+      const { sessionToken } = await findOrCreateOAuthUser({
+        provider: "google",
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        avatar: profile.avatar,
         userAgent: req2.headers["user-agent"],
-        ip: req2.ip
+        ip: req2.ip,
+        platform
+      });
+      setSessionCookie(res, sessionToken);
+      if (platform === "ios") {
+        return res.redirect(`kabaly://auth-callback?sessionToken=${encodeURIComponent(sessionToken)}`);
+      }
+      res.redirect(`/?oauth_session=${encodeURIComponent(sessionToken)}`);
+    } catch (err) {
+      res.redirect(`/?auth_error=${encodeURIComponent(err.message || "Error al iniciar sesi\xF3n con Google.")}`);
+    }
+  });
+  app.post("/api/auth/google/token", async (req2, res) => {
+    try {
+      const { idToken, platform } = req2.body || {};
+      if (!idToken) return res.status(400).json({ error: "idToken de Google requerido." });
+      const profile = await verifyGoogleIdToken(idToken);
+      const { user, sessionToken } = await findOrCreateOAuthUser({
+        provider: "google",
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        avatar: profile.avatar,
+        userAgent: req2.headers["user-agent"],
+        ip: req2.ip,
+        platform
       });
       setSessionCookie(res, sessionToken);
       res.json({ success: true, user, sessionToken });
     } catch (err) {
-      res.status(500).json({ error: err.message || "Error en inicio de sesi\xF3n social." });
+      res.status(err.status || 401).json({ error: err.message || "Token de Google inv\xE1lido." });
     }
   });
-  app.post("/api/auth/restore", async (req2, res) => {
+  app.get("/api/auth/apple", async (req2, res) => {
     try {
-      if (req2.user) {
-        return res.json({ success: true, user: req2.user, sessionToken: req2.sessionToken });
+      const platform = String(req2.query.platform || "web");
+      const authUrl = await buildAppleAuthUrl(getPublicBaseUrl(req2), platform);
+      res.redirect(authUrl);
+    } catch (err) {
+      const msg = encodeURIComponent(err.message || "Sign in with Apple no configurado.");
+      res.redirect(`/?auth_error=${msg}`);
+    }
+  });
+  app.post("/api/auth/apple/callback", async (req2, res) => {
+    try {
+      const { code, state, user: rawUserJson, error: appleError } = req2.body || {};
+      if (appleError || !code || !state) {
+        return res.redirect(`/?auth_error=${encodeURIComponent("Inicio con Apple cancelado o inv\xE1lido.")}`);
       }
-      const { userId, email } = req2.body || {};
-      const restored = await restoreSessionByUserIdOrEmail({
-        userId,
-        email,
+      const { profile, platform } = await exchangeAppleCode(code, state, getPublicBaseUrl(req2), rawUserJson);
+      const { sessionToken } = await findOrCreateOAuthUser({
+        provider: "apple",
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
         userAgent: req2.headers["user-agent"],
-        ip: req2.ip
+        ip: req2.ip,
+        platform
       });
-      if (!restored) {
-        return res.status(404).json({ success: false, user: null });
+      setSessionCookie(res, sessionToken);
+      if (platform === "ios") {
+        return res.redirect(`kabaly://auth-callback?sessionToken=${encodeURIComponent(sessionToken)}`);
       }
-      setSessionCookie(res, restored.sessionToken);
-      res.json({ success: true, user: restored.user, sessionToken: restored.sessionToken });
+      res.redirect(`/?oauth_session=${encodeURIComponent(sessionToken)}`);
+    } catch (err) {
+      res.redirect(`/?auth_error=${encodeURIComponent(err.message || "Error al iniciar sesi\xF3n con Apple.")}`);
+    }
+  });
+  app.post("/api/auth/apple/token", async (req2, res) => {
+    try {
+      const { identityToken, user: appleUser, platform } = req2.body || {};
+      if (!identityToken) return res.status(400).json({ error: "identityToken de Apple requerido." });
+      const profile = await verifyAppleIdentityToken(identityToken, appleUser);
+      const { user, sessionToken } = await findOrCreateOAuthUser({
+        provider: "apple",
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        userAgent: req2.headers["user-agent"],
+        ip: req2.ip,
+        platform: platform || "ios"
+      });
+      setSessionCookie(res, sessionToken);
+      res.json({ success: true, user, sessionToken });
+    } catch (err) {
+      res.status(err.status || 401).json({ error: err.message || "Token de Apple inv\xE1lido." });
+    }
+  });
+  app.post("/api/auth/restore", (req2, res) => {
+    if (!req2.user || !req2.sessionToken) {
+      return res.status(401).json({ success: false, user: null, error: "Sesi\xF3n expirada o no v\xE1lida." });
+    }
+    setSessionCookie(res, req2.sessionToken);
+    return res.json({ success: true, user: req2.user, sessionToken: req2.sessionToken });
+  });
+  app.post("/api/auth/verify-email/send", requireAuth, async (req2, res) => {
+    try {
+      const { code, rawToken } = await createEmailVerification(req2.user.id, req2.user.email);
+      const baseUrl = getPublicBaseUrl(req2);
+      const verifyUrl = `${baseUrl}/?verify_token=${encodeURIComponent(rawToken)}`;
+      const tpl = EmailTemplates.verifyEmail({
+        name: req2.user.name,
+        verifyUrl,
+        code
+      });
+      await sendKabalyEmail({ to: req2.user.email, subject: tpl.subject, html: tpl.html });
+      res.json({ success: true, message: "Correo de verificaci\xF3n enviado." });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al enviar verificaci\xF3n." });
+    }
+  });
+  app.post("/api/auth/verify-email/confirm", async (req2, res) => {
+    try {
+      const { tokenOrCode } = req2.body || {};
+      const user = await confirmEmailVerification(tokenOrCode, req2.user?.id);
+      res.json({ success: true, user });
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message || "C\xF3digo inv\xE1lido." });
+    }
+  });
+  app.post("/api/auth/forgot-password", async (req2, res) => {
+    try {
+      const { email } = req2.body || {};
+      const resetData = await createPasswordReset(email);
+      if (resetData) {
+        const baseUrl = getPublicBaseUrl(req2);
+        const resetUrl = `${baseUrl}/?reset_token=${encodeURIComponent(resetData.rawToken)}&reset_email=${encodeURIComponent(resetData.user.email)}`;
+        const tpl = EmailTemplates.passwordReset({
+          name: resetData.user.name,
+          resetUrl,
+          code: resetData.code
+        });
+        sendKabalyEmail({ to: resetData.user.email, subject: tpl.subject, html: tpl.html }).catch(() => {
+        });
+      }
+      res.json({
+        success: true,
+        message: "Si el correo est\xE1 registrado en KABALY, recibir\xE1s un enlace y c\xF3digo de recuperaci\xF3n en unos instantes."
+      });
     } catch {
-      res.status(500).json({ success: false, user: null });
+      res.json({
+        success: true,
+        message: "Si el correo est\xE1 registrado en KABALY, recibir\xE1s un enlace y c\xF3digo de recuperaci\xF3n en unos instantes."
+      });
+    }
+  });
+  app.post("/api/auth/reset-password", async (req2, res) => {
+    try {
+      const { email, tokenOrCode, newPassword } = req2.body || {};
+      await confirmPasswordReset({ email, tokenOrCode, newPassword });
+      res.json({ success: true, message: "Contrase\xF1a restablecida correctamente. Ya puedes iniciar sesi\xF3n." });
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message || "No se pudo restablecer la contrase\xF1a." });
+    }
+  });
+  app.post("/api/auth/change-password", requireAuth, async (req2, res) => {
+    try {
+      const { currentPassword, newPassword } = req2.body || {};
+      await changeUserPassword(req2.user.id, currentPassword, newPassword);
+      res.json({ success: true, message: "Contrase\xF1a actualizada correctamente." });
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message || "Error al cambiar la contrase\xF1a." });
+    }
+  });
+  app.get("/api/auth/sessions", requireAuth, async (req2, res) => {
+    try {
+      const sessions = await listUserSessions(req2.user.id, req2.sessionToken);
+      res.json({ sessions });
+    } catch {
+      res.status(500).json({ error: "Error al obtener sesiones activas." });
+    }
+  });
+  app.delete("/api/auth/sessions/:id", requireAuth, async (req2, res) => {
+    try {
+      const ok = await revokeUserSessionByPublicId(req2.user.id, req2.params.id, req2.sessionToken);
+      if (!ok) return res.status(404).json({ error: "Sesi\xF3n no encontrada." });
+      res.json({ success: true });
+    } catch {
+      res.status(500).json({ error: "Error al cerrar la sesi\xF3n." });
+    }
+  });
+  app.post("/api/auth/sessions/revoke-others", requireAuth, async (req2, res) => {
+    try {
+      const revoked = await revokeOtherUserSessions(req2.user.id, req2.sessionToken || "");
+      res.json({ success: true, revoked });
+    } catch {
+      res.status(500).json({ error: "Error al revocar otras sesiones." });
+    }
+  });
+  app.post("/api/users/preferences", requireAuth, async (req2, res) => {
+    try {
+      const user = await updateUserPreferences(req2.user.id, req2.body || {});
+      res.json({ success: true, user });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al guardar preferencias." });
+    }
+  });
+  app.delete("/api/auth/account", requireAuth, async (req2, res) => {
+    try {
+      const { confirmText } = req2.body || {};
+      if (confirmText !== "ELIMINAR") {
+        return res.status(400).json({ error: "Debes escribir ELIMINAR para confirmar la eliminaci\xF3n permanente." });
+      }
+      await deleteUserAccount(req2.user.id);
+      clearSessionCookie(res);
+      res.json({ success: true, message: "Tu cuenta y todos tus datos han sido eliminados permanentemente." });
+    } catch (err) {
+      res.status(500).json({ error: err.message || "Error al eliminar la cuenta." });
+    }
+  });
+  app.get("/api/workspace", requireAuth, async (req2, res) => {
+    try {
+      const itemType = req2.query.type ? String(req2.query.type) : void 0;
+      const items = await listUserWorkspaceItems(req2.user.id, itemType);
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({ error: err.message || "Error al cargar tu espacio privado." });
+    }
+  });
+  app.post("/api/workspace", requireAuth, async (req2, res) => {
+    try {
+      const item = await createUserWorkspaceItem(req2.user.id, req2.body || {});
+      res.status(201).json({ success: true, item });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al crear elemento privado." });
+    }
+  });
+  app.put("/api/workspace/:id", requireAuth, async (req2, res) => {
+    try {
+      const item = await updateUserWorkspaceItem(req2.user.id, req2.params.id, req2.body || {});
+      res.json({ success: true, item });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al actualizar elemento privado." });
+    }
+  });
+  app.delete("/api/workspace/:id", requireAuth, async (req2, res) => {
+    try {
+      await deleteUserWorkspaceItem(req2.user.id, req2.params.id);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al eliminar elemento privado." });
     }
   });
   app.post("/api/auth/logout", async (req2, res) => {

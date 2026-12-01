@@ -35,6 +35,7 @@ import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { PublicUserProfileView } from './components/PublicUserProfileView';
 import { LegalModal, LegalTab } from './components/LegalModal';
 import { SacredFlameIcon, CrystalBallIcon, AstralCompassIcon, SolomonStarIcon } from './components/EsotericIcons';
+import { getSecureToken, initNativeShell, saveKnownAccount, saveSecureToken } from './utils/nativeBridge';
 
 export const App: React.FC = () => {
   // App state
@@ -84,11 +85,23 @@ export const App: React.FC = () => {
     return 'night';
   });
 
+  const [isOnline, setIsOnline] = useState(true);
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('theme-day', themeMode === 'day');
       localStorage.setItem('kabaly_theme', themeMode);
     }
+  }, [themeMode]);
+
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    initNativeShell(themeMode, (connected) => setIsOnline(connected)).then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      cleanup?.();
+    };
   }, [themeMode]);
 
   const handleToggleTheme = () => {
@@ -227,40 +240,42 @@ export const App: React.FC = () => {
     return () => es.close();
   }, [currentUser]);
 
-  // Load state from backend server (preserva siempre la sesión abierta hasta cierre explícito)
+  // Load state from backend server (preserva sesión verificada mediante cookie HttpOnly o token seguro)
   const fetchState = async () => {
     try {
-      const res = await fetch('/api/state');
+      const savedToken = await getSecureToken();
+      const res = await fetch('/api/state', {
+        headers: savedToken ? { Authorization: `Bearer ${savedToken}` } : {},
+      });
       const data = await res.json();
 
       if (data.currentUser) {
         setCurrentUser(data.currentUser);
         localStorage.setItem('kabaly_user', JSON.stringify(data.currentUser));
-      } else {
-        // Si el navegador tiene usuario guardado en localStorage, restaurar su sesión en el servidor automáticamente
-        const savedRaw = localStorage.getItem('kabaly_user');
-        if (savedRaw) {
-          try {
-            const savedUser = JSON.parse(savedRaw);
-            if (savedUser && (savedUser.id || savedUser.email)) {
-              const restRes = await fetch('/api/auth/restore', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: savedUser.id, email: savedUser.email }),
-              });
-              const restData = await restRes.json().catch(() => ({}));
-              if (restRes.ok && restData.user) {
-                if (restData.sessionToken) {
-                  localStorage.setItem('kabaly_session_token', restData.sessionToken);
-                }
-                localStorage.setItem('kabaly_user', JSON.stringify(restData.user));
-                setCurrentUser(restData.user);
-              } else {
-                setCurrentUser(savedUser);
-              }
+        saveKnownAccount(data.currentUser, savedToken || undefined);
+      } else if (savedToken) {
+        try {
+          const restRes = await fetch('/api/auth/restore', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${savedToken}`,
+            },
+          });
+          const restData = await restRes.json().catch(() => ({}));
+          if (restRes.ok && restData.user) {
+            if (restData.sessionToken) {
+              await saveSecureToken(restData.sessionToken);
             }
-          } catch {}
-        }
+            localStorage.setItem('kabaly_user', JSON.stringify(restData.user));
+            setCurrentUser(restData.user);
+            saveKnownAccount(restData.user, restData.sessionToken || savedToken);
+          } else {
+            await saveSecureToken(null);
+            localStorage.removeItem('kabaly_user');
+            setCurrentUser(null);
+          }
+        } catch {}
       }
 
       setTarotistaProfiles(data.tarotistaProfiles || []);
@@ -282,23 +297,28 @@ export const App: React.FC = () => {
     fetchState();
   }, []);
 
-  const handleAuthSuccess = (user: User, sessionToken?: string) => {
+  const handleAuthSuccess = async (user: User, sessionToken?: string) => {
     setCurrentUser(user);
     localStorage.setItem('kabaly_user', JSON.stringify(user));
     if (sessionToken) {
-      localStorage.setItem('kabaly_session_token', sessionToken);
+      await saveSecureToken(sessionToken);
     }
+    saveKnownAccount(user, sessionToken);
     fetchState();
   };
 
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      const tok = await getSecureToken();
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
     } catch (e) {
       console.error(e);
     }
+    await saveSecureToken(null);
     localStorage.removeItem('kabaly_user');
-    localStorage.removeItem('kabaly_session_token');
     localStorage.removeItem('kabaly_active_tab');
     localStorage.removeItem('kabaly_selected_profile_id');
     localStorage.removeItem('kabaly_guest_exploring');
@@ -697,7 +717,22 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Body Layout Container */}
-      <div className={`${(currentUser || isGuestExploring) && !selectedTarotistaId ? 'pt-16 pb-16 px-2 sm:px-4' : selectedTarotistaId ? 'pt-3 pb-16 px-2 sm:px-4' : 'p-0'} max-w-5xl mx-auto min-h-screen`}>
+      <div className={`${(currentUser || isGuestExploring) && !selectedTarotistaId ? 'pt-16 pb-16 px-2 sm:px-4' : selectedTarotistaId ? 'pt-3 pb-16 px-2 sm:px-4' : 'p-0'} max-w-5xl mx-auto min-h-screen safe-area-pt safe-area-pb`}>
+        {!isOnline && (
+          <div className="mb-3 px-4 py-2.5 rounded-2xl bg-red-950/90 border border-red-500/50 text-red-200 text-xs font-semibold flex items-center justify-between gap-2 shadow-xl">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-base text-red-400">wifi_off</span>
+              <span>Sin conexión a internet. Algunas funciones en tiempo real se reanudarán al reconectar.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchState()}
+              className="px-3 py-1 rounded-full bg-red-500/20 border border-red-400/40 text-white text-[11px] font-bold shrink-0"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
         {/* VIEW 1: Active 1:1 Consultation Room */}
         {activeConsultation ? (
           <ConsultationRoomView
@@ -741,6 +776,7 @@ export const App: React.FC = () => {
               }}
               themeMode={themeMode}
               onToggleTheme={handleToggleTheme}
+              onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab })}
             />
           ) : (
             <>
@@ -1152,6 +1188,13 @@ export const App: React.FC = () => {
                     onUpdateProfile={handleUpdateProfile}
                     onRefreshUser={fetchState}
                     onLogout={handleLogout}
+                    onUserUpdated={(updated) => {
+                      setCurrentUser(updated);
+                      localStorage.setItem('kabaly_user', JSON.stringify(updated));
+                    }}
+                    onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab })}
+                    themeMode={themeMode}
+                    onToggleTheme={handleToggleTheme}
                     onCreatePost={async () => {}}
                     onSelectConsultation={(id) => setActiveConsultationId(id)}
                     onViewPublicProfile={(uid) => setSelectedTarotistaId(uid)}

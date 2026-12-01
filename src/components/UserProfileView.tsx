@@ -4,6 +4,7 @@ import { WalletView } from './WalletView';
 import { CreatePostModal } from './CreatePostModal';
 import { EditPostModal } from './EditPostModal';
 import { FollowsListModal } from './FollowsListModal';
+import { AccountSecurityPanel } from './AccountSecurityPanel';
 import { SacredFlameIcon, CrystalBallIcon, ArcanaGrimoireIcon, SolomonStarIcon } from './EsotericIcons';
 
 const ZODIAC_SIGNS = [
@@ -62,7 +63,11 @@ interface UserProfileViewProps {
   onSelectConsultation?: (consultationId: string) => void;
   onViewPublicProfile?: (userId: string) => void;
   onLogout?: () => void;
-  initialSubTab?: 'publicaciones' | 'guardados' | 'estadisticas' | 'monedero' | 'consultas' | 'compras';
+  onUserUpdated?: (user: User) => void;
+  onOpenLegal?: (tab: 'terms' | 'privacy') => void;
+  themeMode?: 'night' | 'day';
+  onToggleTheme?: () => void;
+  initialSubTab?: 'publicaciones' | 'guardados' | 'estadisticas' | 'monedero' | 'consultas' | 'compras' | 'cuenta';
 }
 
 export const UserProfileView: React.FC<UserProfileViewProps> = ({
@@ -87,9 +92,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   onSelectConsultation,
   onViewPublicProfile,
   onLogout,
+  onUserUpdated,
+  onOpenLegal,
+  themeMode,
+  onToggleTheme,
   initialSubTab,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'publicaciones' | 'guardados' | 'estadisticas' | 'monedero' | 'consultas' | 'compras'>(initialSubTab || 'publicaciones');
+  const [activeSubTab, setActiveSubTab] = useState<'publicaciones' | 'guardados' | 'estadisticas' | 'monedero' | 'consultas' | 'compras' | 'cuenta'>(initialSubTab || 'publicaciones');
 
   useEffect(() => {
     if (initialSubTab) {
@@ -880,6 +889,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             { id: 'consultas', label: 'Consultas', icon: 'video_camera_front', count: userConsultations.length },
             { id: 'estadisticas', label: 'Insights', icon: 'monitoring' },
             { id: 'compras', label: 'Desbloqueos', icon: 'lock_open', count: purchases.length },
+            { id: 'cuenta', label: 'Seguridad', icon: 'shield_lock' },
           ].map((tab) => {
             const isAct = activeSubTab === tab.id;
             return (
@@ -1569,6 +1579,23 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* SUB-VIEW 6: Seguridad, Dispositivos, Preferencias, Espacio Privado y Eliminación de Cuenta */}
+      {activeSubTab === 'cuenta' && (
+        <AccountSecurityPanel
+          user={currentUser}
+          onUserUpdated={(updated) => {
+            onUserUpdated?.(updated);
+            onRefreshUser?.();
+          }}
+          onAccountDeleted={() => {
+            onLogout?.();
+          }}
+          onOpenLegal={onOpenLegal}
+          themeMode={themeMode}
+          onToggleTheme={onToggleTheme}
+        />
       )}
 
       {/* MODAL 1: Crear Publicación con subida multimedia validada */}

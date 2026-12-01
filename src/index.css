@@ -199,4 +199,12 @@ html.theme-day .text-\[\#D4AF37\] {
   color: #B47D12 !important;
 }
 
+.safe-area-pt {
+  padding-top: max(env(safe-area-inset-top, 0px), 0px);
+}
+
+.safe-area-pb {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0px);
+}
+
 

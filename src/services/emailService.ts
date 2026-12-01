@@ -470,6 +470,40 @@ export const EmailTemplates = {
       <p style="font-size: 12px; color: #8F8796;">Recibirás un nuevo correo en cuanto el pago sea emitido por nuestra entidad financiera.</p>
     `),
   }),
+
+  verifyEmail: (data: { name: string; verifyUrl: string; code: string }) => ({
+    subject: '✦ Verifica tu correo electrónico en KABALY',
+    html: getEmailBaseLayout('Verifica tu correo electrónico', `
+      <span class="badge">Verificación de Cuenta</span>
+      <h1>Confirma tu dirección de correo, ${data.name}</h1>
+      <p>Para proteger tu cuenta, habilitar la sincronización segura y recuperar el acceso si lo necesitas, verifica tu correo electrónico.</p>
+      <div class="card-box" style="text-align:center;">
+        <p style="margin:0 0 6px 0; font-size:12px; color:#A7A7A7;">Tu código de verificación:</p>
+        <p style="margin:0; font-size:26px; font-weight:800; letter-spacing:6px; color:#D4AF37;">${data.code}</p>
+      </div>
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="${data.verifyUrl}" class="btn">Verificar mi correo ahora</a>
+      </div>
+      <p style="font-size: 12px; color: #8F8796; margin-top: 16px;">Este enlace y código caducan en 24 horas. Si no creaste esta cuenta, puedes ignorar este mensaje.</p>
+    `),
+  }),
+
+  passwordReset: (data: { name: string; resetUrl: string; code: string }) => ({
+    subject: '🔐 Recuperación de contraseña en KABALY',
+    html: getEmailBaseLayout('Recuperar contraseña', `
+      <span class="badge">Seguridad de Cuenta</span>
+      <h1>Solicitud de nueva contraseña</h1>
+      <p>Hola <strong>${data.name}</strong>, hemos recibido una solicitud para restablecer la contraseña de tu cuenta en KABALY.</p>
+      <div class="card-box" style="text-align:center;">
+        <p style="margin:0 0 6px 0; font-size:12px; color:#A7A7A7;">Código de recuperación (válido 30 minutos):</p>
+        <p style="margin:0; font-size:26px; font-weight:800; letter-spacing:6px; color:#D4AF37;">${data.code}</p>
+      </div>
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="${data.resetUrl}" class="btn">Restablecer Contraseña</a>
+      </div>
+      <p style="font-size: 12px; color: #8F8796; margin-top: 16px;">Si no solicitaste este cambio, tu cuenta sigue protegida y no es necesario realizar ninguna acción.</p>
+    `),
+  }),
 };
 
 /**

@@ -1,9 +1,26 @@
 export type UserRole = 'cliente' | 'tarotista' | 'admin';
 
+export interface UserPreferences {
+  theme?: 'night' | 'day';
+  language?: string;
+  emailNotifications?: boolean;
+  pushNotifications?: boolean;
+  biometricEnabled?: boolean;
+  rememberLastAccount?: boolean;
+  privateProfile?: boolean;
+}
+
 export interface User {
   id: string;
   name: string;
+  lastName?: string;
   email: string;
+  emailVerified?: boolean;
+  authProvider?: 'email' | 'google' | 'apple';
+  googleLinked?: boolean;
+  appleLinked?: boolean;
+  lastLoginAt?: string;
+  preferences?: UserPreferences;
   role: UserRole;
   avatar: string;
   coinsBalance: number;
@@ -30,6 +47,31 @@ export interface User {
   followingCount?: number;
   followingIds?: string[];
   savedVideoIds?: string[];
+}
+
+export interface WorkspaceItem {
+  id: string;
+  userId: string;
+  itemType: 'project' | 'calendar' | 'content' | 'file' | 'history';
+  title: string;
+  content?: string;
+  category?: string;
+  eventDate?: string;
+  fileUrl?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActiveSessionInfo {
+  id: string;
+  isCurrent: boolean;
+  deviceName: string;
+  platform: string;
+  ip: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
 }
 
 export type KycStatus = 'pendiente' | 'aprobado' | 'rechazado';

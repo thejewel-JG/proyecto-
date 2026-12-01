@@ -1343,6 +1343,102 @@ export async function runMigrations(db: IDatabase): Promise<void> {
     `, ['010_clean_launch_purge_fake_data', new Date().toISOString()]);
     console.log('[Database] Migración 010_clean_launch_purge_fake_data completada. Base de datos lista para lanzamiento real.');
   }
+
+  // Migración 011: Sistema empresarial de autenticación, OAuth Google/Apple, verificación, recuperación, biometría y espacio privado multiusuario
+  if (!appliedSet.has('011_enterprise_auth_oauth_workspace')) {
+    console.log('[Database] Aplicando migración: 011_enterprise_auth_oauth_workspace...');
+
+    const addColumnSafe = async (table: string, colDef: string) => {
+      try {
+        await db.run(`ALTER TABLE ${table} ADD COLUMN ${colDef}`);
+      } catch {
+        // Columna ya existente
+      }
+    };
+
+    await addColumnSafe('users', 'last_name VARCHAR(255)');
+    await addColumnSafe('users', 'email_verified INT NOT NULL DEFAULT 0');
+    await addColumnSafe('users', 'last_login_at DATETIME');
+    await addColumnSafe('users', 'preferences_json TEXT');
+    await addColumnSafe('users', 'google_sub VARCHAR(255)');
+    await addColumnSafe('users', 'apple_sub VARCHAR(255)');
+    await addColumnSafe('users', "auth_provider VARCHAR(32) DEFAULT 'email'");
+
+    await addColumnSafe('sessions', 'last_active_at DATETIME');
+    await addColumnSafe('sessions', 'device_name VARCHAR(255)');
+    await addColumnSafe('sessions', 'platform VARCHAR(64)');
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS email_verification_tokens (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        token_hash VARCHAR(128) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        token_hash VARCHAR(128) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state VARCHAR(128) PRIMARY KEY,
+        provider VARCHAR(32) NOT NULL,
+        code_verifier VARCHAR(255),
+        redirect_to TEXT,
+        platform VARCHAR(32) DEFAULT 'web',
+        expires_at DATETIME NOT NULL,
+        created_at DATETIME NOT NULL
+      );
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS webauthn_credentials (
+        id VARCHAR(255) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        public_key TEXT NOT NULL,
+        counter INT NOT NULL DEFAULT 0,
+        device_name VARCHAR(255),
+        transports TEXT,
+        created_at DATETIME NOT NULL,
+        last_used_at DATETIME DEFAULT NULL
+      );
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS user_workspace_items (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        item_type VARCHAR(32) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        content TEXT,
+        category VARCHAR(64),
+        event_date VARCHAR(64),
+        file_url TEXT,
+        status VARCHAR(32) DEFAULT 'active',
+        metadata_json TEXT,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      );
+    `);
+
+    await db.run(`
+      INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+    `, ['011_enterprise_auth_oauth_workspace', new Date().toISOString()]);
+    console.log('[Database] Migración 011_enterprise_auth_oauth_workspace completada.');
+  }
 }
 
 

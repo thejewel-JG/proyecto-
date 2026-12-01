@@ -14,11 +14,35 @@ import { initDatabase, getDb, getDbError } from './src/db/database';
 import {
   registerUser,
   loginUser,
-  socialLoginUser,
-  restoreSessionByUserIdOrEmail,
+  findOrCreateOAuthUser,
   logoutUser,
+  listUserSessions,
+  revokeUserSessionByPublicId,
+  revokeOtherUserSessions,
+  updateUserPreferences,
+  changeUserPassword,
+  createEmailVerification,
+  confirmEmailVerification,
+  createPasswordReset,
+  confirmPasswordReset,
+  deleteUserAccount,
   SESSION_COOKIE_NAME,
 } from './src/auth/authService';
+import {
+  getOAuthConfigStatus,
+  buildGoogleAuthUrl,
+  exchangeGoogleCode,
+  verifyGoogleIdToken,
+  buildAppleAuthUrl,
+  exchangeAppleCode,
+  verifyAppleIdentityToken,
+} from './src/auth/oauthService';
+import {
+  listUserWorkspaceItems,
+  createUserWorkspaceItem,
+  updateUserWorkspaceItem,
+  deleteUserWorkspaceItem,
+} from './src/services/workspaceService';
 import {
   attachUserMiddleware,
   requireAuth,
@@ -148,11 +172,56 @@ export async function createServerApp() {
   const app = express();
   app.set('trust proxy', 1);
 
+  // Cabeceras de seguridad y CORS para Web + App iOS/iPadOS (Capacitor)
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    const allowedOrigins = new Set([
+      process.env.APP_URL || '',
+      'capacitor://localhost',
+      'ionic://localhost',
+      'http://localhost',
+      'http://localhost:3001',
+      'http://localhost:5173',
+    ]);
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Kabaly-Session, Idempotency-Key');
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  // Apple Universal Links & Keychain WebCredentials (Associated Domains)
+  app.get('/.well-known/apple-app-site-association', (_req, res) => {
+    const teamId = process.env.APPLE_TEAM_ID && !process.env.APPLE_TEAM_ID.includes('TU_')
+      ? process.env.APPLE_TEAM_ID
+      : 'TEAM_ID_PENDIENTE';
+    const bundleId = process.env.APPLE_BUNDLE_ID || 'com.kabaly.app';
+    const appId = `${teamId}.${bundleId}`;
+    res.json({
+      applinks: {
+        apps: [],
+        details: [{ appID: appId, paths: ['/auth/*', '/reset-password*', '/verify-email*', '/?post=*'] }],
+      },
+      webcredentials: {
+        apps: [appId],
+      },
+    });
+  });
+
   app.use(express.json({
     verify: (req: any, _res, buf) => {
       req.rawBody = buf;
     }
   }));
+  app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
   app.use(attachUserMiddleware);
 
@@ -186,40 +255,60 @@ export async function createServerApp() {
   });
 
   // ---------------------------------------------------------------------------
-  // 1. AUTENTICACIÓN REAL Y GESTIÓN DE SESIÓN
+  // 1. AUTENTICACIÓN REAL, OAUTH GOOGLE/APPLE, VERIFICACIÓN Y SESIONES
   // ---------------------------------------------------------------------------
 
-  // Registro de usuario
+  const getPublicBaseUrl = (req: express.Request) => {
+    if (process.env.APP_URL && !process.env.APP_URL.includes('localhost')) {
+      return process.env.APP_URL.replace(/\/$/, '');
+    }
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+    const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3001';
+    return `${proto}://${host}`;
+  };
+
+  // Estado de proveedores OAuth configurados (sin exponer secretos)
+  app.get('/api/auth/providers', (_req, res) => {
+    res.json(getOAuthConfigStatus());
+  });
+
+  // Registro de usuario permanente
   app.post('/api/auth/register', async (req, res) => {
     try {
-      const { name, email, password, role, isAgeVerified } = req.body;
-      const { user, sessionToken } = await registerUser({
+      const { name, lastName, email, password, role, isAgeVerified, preferences, platform } = req.body;
+      const { user, sessionToken, verificationCode, verificationToken } = await registerUser({
         name,
+        lastName,
         email,
         password,
         role,
         isAgeVerified: !!isAgeVerified,
+        preferences,
         userAgent: req.headers['user-agent'],
         ip: req.ip,
+        platform,
       });
 
       setSessionCookie(res, sessionToken);
 
-      // Enviar correo transaccional de bienvenida (no bloqueante)
+      // Enviar correo transaccional de bienvenida + verificación (no bloqueante)
       try {
+        const baseUrl = getPublicBaseUrl(req);
+        const verifyUrl = `${baseUrl}/?verify_token=${encodeURIComponent(verificationToken)}`;
         const tpl = EmailTemplates.welcomeUser({
           name: user.name,
           email: user.email,
           role: user.role,
         });
-        sendKabalyEmail({
-          to: user.email,
-          subject: tpl.subject,
-          html: tpl.html,
-        }).catch(() => {});
-      } catch {
-        // Ignorar errores de SMTP en el registro
-      }
+        sendKabalyEmail({ to: user.email, subject: tpl.subject, html: tpl.html }).catch(() => {});
+
+        const verifyTpl = EmailTemplates.verifyEmail({
+          name: user.name,
+          verifyUrl,
+          code: verificationCode,
+        });
+        sendKabalyEmail({ to: user.email, subject: verifyTpl.subject, html: verifyTpl.html }).catch(() => {});
+      } catch {}
 
       res.status(201).json({ success: true, user, sessionToken });
     } catch (err: any) {
@@ -231,12 +320,13 @@ export async function createServerApp() {
   // Inicio de sesión (con correo electrónico, @handle o nombre de usuario)
   app.post('/api/auth/login', async (req, res) => {
     try {
-      const { email, password } = req.body;
+      const { email, password, platform } = req.body;
       const { user, sessionToken } = await loginUser({
         email,
         password,
         userAgent: req.headers['user-agent'],
         ip: req.ip,
+        platform,
       });
 
       setSessionCookie(res, sessionToken);
@@ -247,45 +337,312 @@ export async function createServerApp() {
     }
   });
 
-  // Inicio de sesión rápido con Google o Apple
-  app.post('/api/auth/social', async (req, res) => {
+  // Google OAuth 2.0 (Flujo Web Redirect)
+  app.get('/api/auth/google', async (req, res) => {
     try {
-      const { provider, email, name } = req.body || {};
-      const { user, sessionToken } = await socialLoginUser({
-        provider: provider === 'Apple' ? 'Apple' : 'Google',
-        email,
-        name,
-        userAgent: req.headers['user-agent'],
-        ip: req.ip,
-      });
-
-      setSessionCookie(res, sessionToken);
-      res.json({ success: true, user, sessionToken });
+      const platform = String(req.query.platform || 'web');
+      const authUrl = await buildGoogleAuthUrl(getPublicBaseUrl(req), platform);
+      res.redirect(authUrl);
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Error en inicio de sesión social.' });
+      const msg = encodeURIComponent(err.message || 'Google OAuth no configurado.');
+      res.redirect(`/?auth_error=${msg}`);
     }
   });
 
-  // Restaurar sesión persistente al recargar la página si el navegador conserva el usuario
-  app.post('/api/auth/restore', async (req, res) => {
+  app.get('/api/auth/google/callback', async (req, res) => {
     try {
-      if (req.user) {
-        return res.json({ success: true, user: req.user, sessionToken: req.sessionToken });
+      const code = String(req.query.code || '');
+      const state = String(req.query.state || '');
+      if (!code || !state) {
+        return res.redirect(`/?auth_error=${encodeURIComponent('Autorización de Google cancelada.')}`);
       }
-      const { userId, email } = req.body || {};
-      const restored = await restoreSessionByUserIdOrEmail({
-        userId,
-        email,
+      const { profile, platform } = await exchangeGoogleCode(code, state, getPublicBaseUrl(req));
+      const { sessionToken } = await findOrCreateOAuthUser({
+        provider: 'google',
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        avatar: profile.avatar,
         userAgent: req.headers['user-agent'],
         ip: req.ip,
+        platform,
       });
-      if (!restored) {
-        return res.status(404).json({ success: false, user: null });
+
+      setSessionCookie(res, sessionToken);
+      if (platform === 'ios') {
+        return res.redirect(`kabaly://auth-callback?sessionToken=${encodeURIComponent(sessionToken)}`);
       }
-      setSessionCookie(res, restored.sessionToken);
-      res.json({ success: true, user: restored.user, sessionToken: restored.sessionToken });
+      res.redirect(`/?oauth_session=${encodeURIComponent(sessionToken)}`);
+    } catch (err: any) {
+      res.redirect(`/?auth_error=${encodeURIComponent(err.message || 'Error al iniciar sesión con Google.')}`);
+    }
+  });
+
+  // Google Sign-In Token directo (para GIS / App iOS nativa)
+  app.post('/api/auth/google/token', async (req, res) => {
+    try {
+      const { idToken, platform } = req.body || {};
+      if (!idToken) return res.status(400).json({ error: 'idToken de Google requerido.' });
+      const profile = await verifyGoogleIdToken(idToken);
+      const { user, sessionToken } = await findOrCreateOAuthUser({
+        provider: 'google',
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        avatar: profile.avatar,
+        userAgent: req.headers['user-agent'],
+        ip: req.ip,
+        platform,
+      });
+      setSessionCookie(res, sessionToken);
+      res.json({ success: true, user, sessionToken });
+    } catch (err: any) {
+      res.status(err.status || 401).json({ error: err.message || 'Token de Google inválido.' });
+    }
+  });
+
+  // Sign in with Apple (Flujo Web Redirect)
+  app.get('/api/auth/apple', async (req, res) => {
+    try {
+      const platform = String(req.query.platform || 'web');
+      const authUrl = await buildAppleAuthUrl(getPublicBaseUrl(req), platform);
+      res.redirect(authUrl);
+    } catch (err: any) {
+      const msg = encodeURIComponent(err.message || 'Sign in with Apple no configurado.');
+      res.redirect(`/?auth_error=${msg}`);
+    }
+  });
+
+  app.post('/api/auth/apple/callback', async (req, res) => {
+    try {
+      const { code, state, user: rawUserJson, error: appleError } = req.body || {};
+      if (appleError || !code || !state) {
+        return res.redirect(`/?auth_error=${encodeURIComponent('Inicio con Apple cancelado o inválido.')}`);
+      }
+      const { profile, platform } = await exchangeAppleCode(code, state, getPublicBaseUrl(req), rawUserJson);
+      const { sessionToken } = await findOrCreateOAuthUser({
+        provider: 'apple',
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        userAgent: req.headers['user-agent'],
+        ip: req.ip,
+        platform,
+      });
+
+      setSessionCookie(res, sessionToken);
+      if (platform === 'ios') {
+        return res.redirect(`kabaly://auth-callback?sessionToken=${encodeURIComponent(sessionToken)}`);
+      }
+      res.redirect(`/?oauth_session=${encodeURIComponent(sessionToken)}`);
+    } catch (err: any) {
+      res.redirect(`/?auth_error=${encodeURIComponent(err.message || 'Error al iniciar sesión con Apple.')}`);
+    }
+  });
+
+  // Sign in with Apple Token directo (App nativa iOS / Capacitor ASAuthorizationAppleIDProvider)
+  app.post('/api/auth/apple/token', async (req, res) => {
+    try {
+      const { identityToken, user: appleUser, platform } = req.body || {};
+      if (!identityToken) return res.status(400).json({ error: 'identityToken de Apple requerido.' });
+      const profile = await verifyAppleIdentityToken(identityToken, appleUser);
+      const { user, sessionToken } = await findOrCreateOAuthUser({
+        provider: 'apple',
+        sub: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name,
+        lastName: profile.lastName,
+        userAgent: req.headers['user-agent'],
+        ip: req.ip,
+        platform: platform || 'ios',
+      });
+      setSessionCookie(res, sessionToken);
+      res.json({ success: true, user, sessionToken });
+    } catch (err: any) {
+      res.status(err.status || 401).json({ error: err.message || 'Token de Apple inválido.' });
+    }
+  });
+
+  // Restaurar sesión únicamente cuando existe un token de sesión válido en cookie o Bearer
+  app.post('/api/auth/restore', (req, res) => {
+    if (!req.user || !req.sessionToken) {
+      return res.status(401).json({ success: false, user: null, error: 'Sesión expirada o no válida.' });
+    }
+    setSessionCookie(res, req.sessionToken);
+    return res.json({ success: true, user: req.user, sessionToken: req.sessionToken });
+  });
+
+  // Verificación de correo electrónico
+  app.post('/api/auth/verify-email/send', requireAuth, async (req, res) => {
+    try {
+      const { code, rawToken } = await createEmailVerification(req.user!.id, req.user!.email);
+      const baseUrl = getPublicBaseUrl(req);
+      const verifyUrl = `${baseUrl}/?verify_token=${encodeURIComponent(rawToken)}`;
+      const tpl = EmailTemplates.verifyEmail({
+        name: req.user!.name,
+        verifyUrl,
+        code,
+      });
+      await sendKabalyEmail({ to: req.user!.email, subject: tpl.subject, html: tpl.html });
+      res.json({ success: true, message: 'Correo de verificación enviado.' });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al enviar verificación.' });
+    }
+  });
+
+  app.post('/api/auth/verify-email/confirm', async (req, res) => {
+    try {
+      const { tokenOrCode } = req.body || {};
+      const user = await confirmEmailVerification(tokenOrCode, req.user?.id);
+      res.json({ success: true, user });
+    } catch (err: any) {
+      res.status(err.status || 400).json({ error: err.message || 'Código inválido.' });
+    }
+  });
+
+  // Recuperación de contraseña por correo electrónico (respuesta genérica para no enumerar cuentas)
+  app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+      const { email } = req.body || {};
+      const resetData = await createPasswordReset(email);
+      if (resetData) {
+        const baseUrl = getPublicBaseUrl(req);
+        const resetUrl = `${baseUrl}/?reset_token=${encodeURIComponent(resetData.rawToken)}&reset_email=${encodeURIComponent(resetData.user.email)}`;
+        const tpl = EmailTemplates.passwordReset({
+          name: resetData.user.name,
+          resetUrl,
+          code: resetData.code,
+        });
+        sendKabalyEmail({ to: resetData.user.email, subject: tpl.subject, html: tpl.html }).catch(() => {});
+      }
+      res.json({
+        success: true,
+        message: 'Si el correo está registrado en KABALY, recibirás un enlace y código de recuperación en unos instantes.',
+      });
     } catch {
-      res.status(500).json({ success: false, user: null });
+      res.json({
+        success: true,
+        message: 'Si el correo está registrado en KABALY, recibirás un enlace y código de recuperación en unos instantes.',
+      });
+    }
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+      const { email, tokenOrCode, newPassword } = req.body || {};
+      await confirmPasswordReset({ email, tokenOrCode, newPassword });
+      res.json({ success: true, message: 'Contraseña restablecida correctamente. Ya puedes iniciar sesión.' });
+    } catch (err: any) {
+      res.status(err.status || 400).json({ error: err.message || 'No se pudo restablecer la contraseña.' });
+    }
+  });
+
+  app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body || {};
+      await changeUserPassword(req.user!.id, currentPassword, newPassword);
+      res.json({ success: true, message: 'Contraseña actualizada correctamente.' });
+    } catch (err: any) {
+      res.status(err.status || 400).json({ error: err.message || 'Error al cambiar la contraseña.' });
+    }
+  });
+
+  // Gestión de sesiones activas en múltiples dispositivos
+  app.get('/api/auth/sessions', requireAuth, async (req, res) => {
+    try {
+      const sessions = await listUserSessions(req.user!.id, req.sessionToken);
+      res.json({ sessions });
+    } catch {
+      res.status(500).json({ error: 'Error al obtener sesiones activas.' });
+    }
+  });
+
+  app.delete('/api/auth/sessions/:id', requireAuth, async (req, res) => {
+    try {
+      const ok = await revokeUserSessionByPublicId(req.user!.id, req.params.id, req.sessionToken);
+      if (!ok) return res.status(404).json({ error: 'Sesión no encontrada.' });
+      res.json({ success: true });
+    } catch {
+      res.status(500).json({ error: 'Error al cerrar la sesión.' });
+    }
+  });
+
+  app.post('/api/auth/sessions/revoke-others', requireAuth, async (req, res) => {
+    try {
+      const revoked = await revokeOtherUserSessions(req.user!.id, req.sessionToken || '');
+      res.json({ success: true, revoked });
+    } catch {
+      res.status(500).json({ error: 'Error al revocar otras sesiones.' });
+    }
+  });
+
+  // Preferencias personales sincronizadas en la nube
+  app.post('/api/users/preferences', requireAuth, async (req, res) => {
+    try {
+      const user = await updateUserPreferences(req.user!.id, req.body || {});
+      res.json({ success: true, user });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al guardar preferencias.' });
+    }
+  });
+
+  // Eliminación permanente de cuenta (Requisito obligatorio App Store & RGPD)
+  app.delete('/api/auth/account', requireAuth, async (req, res) => {
+    try {
+      const { confirmText } = req.body || {};
+      if (confirmText !== 'ELIMINAR') {
+        return res.status(400).json({ error: 'Debes escribir ELIMINAR para confirmar la eliminación permanente.' });
+      }
+      await deleteUserAccount(req.user!.id);
+      clearSessionCookie(res);
+      res.json({ success: true, message: 'Tu cuenta y todos tus datos han sido eliminados permanentemente.' });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Error al eliminar la cuenta.' });
+    }
+  });
+
+  // Espacio de trabajo privado e independiente por usuario (Proyectos, Calendario, Contenidos, Archivos, Historial)
+  app.get('/api/workspace', requireAuth, async (req, res) => {
+    try {
+      const itemType = req.query.type ? String(req.query.type) : undefined;
+      const items = await listUserWorkspaceItems(req.user!.id, itemType);
+      res.json({ items });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Error al cargar tu espacio privado.' });
+    }
+  });
+
+  app.post('/api/workspace', requireAuth, async (req, res) => {
+    try {
+      const item = await createUserWorkspaceItem(req.user!.id, req.body || {});
+      res.status(201).json({ success: true, item });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al crear elemento privado.' });
+    }
+  });
+
+  app.put('/api/workspace/:id', requireAuth, async (req, res) => {
+    try {
+      const item = await updateUserWorkspaceItem(req.user!.id, req.params.id, req.body || {});
+      res.json({ success: true, item });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al actualizar elemento privado.' });
+    }
+  });
+
+  app.delete('/api/workspace/:id', requireAuth, async (req, res) => {
+    try {
+      await deleteUserWorkspaceItem(req.user!.id, req.params.id);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al eliminar elemento privado.' });
     }
   });
 

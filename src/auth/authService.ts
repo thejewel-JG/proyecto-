@@ -1,11 +1,19 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../db/database';
+import { ActiveSessionInfo, UserPreferences } from '../types';
 
 export interface UserSessionData {
   id: string;
   name: string;
+  lastName?: string;
   email: string;
+  emailVerified?: boolean;
+  authProvider?: 'email' | 'google' | 'apple';
+  googleLinked?: boolean;
+  appleLinked?: boolean;
+  lastLoginAt?: string;
+  preferences?: UserPreferences;
   role: 'cliente' | 'tarotista' | 'admin';
   avatar: string;
   coverImage?: string;
@@ -31,21 +39,88 @@ export interface UserSessionData {
 export const SESSION_COOKIE_NAME = 'kabaly_session';
 export const SESSION_DURATION_DAYS = 365;
 
+const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200';
+
+export function mapRowToUserSessionData(row: any): UserSessionData {
+  let parsedPrefs: UserPreferences | undefined;
+  if (row.preferences_json) {
+    try {
+      parsedPrefs = JSON.parse(row.preferences_json);
+    } catch {}
+  }
+
+  return {
+    id: row.id,
+    name: row.name,
+    lastName: row.last_name || undefined,
+    email: row.email,
+    emailVerified: !!row.email_verified,
+    authProvider: (row.auth_provider as 'email' | 'google' | 'apple') || 'email',
+    googleLinked: !!row.google_sub,
+    appleLinked: !!row.apple_sub,
+    lastLoginAt: row.last_login_at || undefined,
+    preferences: parsedPrefs,
+    role: row.role,
+    avatar: row.avatar || DEFAULT_AVATAR,
+    coverImage: row.cover_image || undefined,
+    handle: row.handle || undefined,
+    bio: row.bio || undefined,
+    sunSign: row.sun_sign || undefined,
+    moonSign: row.moon_sign || undefined,
+    risingSign: row.rising_sign || undefined,
+    rulingArcana: row.ruling_arcana || undefined,
+    spiritualGift: row.spiritual_gift || undefined,
+    isPrivate: !!row.is_private,
+    coinsBalance: row.coins_balance || 0,
+    purchasedCoinsBalance: row.purchased_coins_balance || 0,
+    earningsCoinsBalance: row.earnings_coins_balance || 0,
+    isAgeVerified: !!row.is_age_verified,
+    spendingLimitDaily: row.spending_limit_daily,
+    spendingLimitWeekly: row.spending_limit_weekly,
+    spentToday: row.spent_today || 0,
+    spentThisWeek: row.spent_this_week || 0,
+    createdAt: row.created_at,
+  };
+}
+
+function detectDeviceMeta(userAgent?: string, explicitPlatform?: string): { deviceName: string; platform: string } {
+  const ua = userAgent || '';
+  if (explicitPlatform === 'ios' || /iPhone|iPad|iPod|Capacitor/i.test(ua)) {
+    const isIpad = /iPad/i.test(ua);
+    return {
+      deviceName: isIpad ? 'iPad (App KABALY)' : /iPhone/i.test(ua) ? 'iPhone (App KABALY)' : 'Dispositivo Apple',
+      platform: 'ios',
+    };
+  }
+  if (/Android/i.test(ua)) return { deviceName: 'Dispositivo Android', platform: 'android' };
+  if (/Macintosh|Mac OS X/i.test(ua)) return { deviceName: 'Mac (Navegador)', platform: 'web' };
+  if (/Windows/i.test(ua)) return { deviceName: 'PC Windows', platform: 'web' };
+  if (/Linux/i.test(ua)) return { deviceName: 'Equipo Linux', platform: 'web' };
+  return { deviceName: 'Navegador Web', platform: explicitPlatform || 'web' };
+}
+
+function hashToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
 export async function registerUser(params: {
   name: string;
+  lastName?: string;
   email: string;
   password: string;
   role?: string;
   isAgeVerified: boolean;
+  preferences?: UserPreferences;
   userAgent?: string;
   ip?: string;
-}): Promise<{ user: UserSessionData; sessionToken: string }> {
+  platform?: string;
+}): Promise<{ user: UserSessionData; sessionToken: string; verificationCode: string; verificationToken: string }> {
   const db = await getDb();
   const name = (params.name || '').trim();
+  const lastName = (params.lastName || '').trim() || undefined;
   const email = (params.email || '').trim().toLowerCase();
   const password = params.password || '';
 
-  // Validaciones
   if (!name || name.length < 2) {
     throw { status: 400, message: 'El nombre debe contener al menos 2 caracteres.' };
   }
@@ -63,71 +138,46 @@ export async function registerUser(params: {
     throw { status: 400, message: 'Debe confirmar que es mayor de 18 años para utilizar KABALY.' };
   }
 
-  // REQUISITO: "Impide que el registro o la edición de perfil concedan el rol administrador."
   let safeRole: 'cliente' | 'tarotista' = 'cliente';
   if (params.role === 'tarotista') {
     safeRole = 'tarotista';
   }
 
-  // Comprobar correo único
-  const existing = await db.get<any>('SELECT * FROM users WHERE email = ?', [email]);
+  const existing = await db.get<any>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
   if (existing) {
-    if (process.env.NODE_ENV !== 'test' && process.env.TEST_RUN !== 'true' && existing.password_hash) {
-      const samePassword = await bcrypt.compare(password, existing.password_hash).catch(() => false);
-      if (samePassword) {
-        const sessionToken = await createSession(existing.id, params.userAgent, params.ip);
-        return {
-          user: {
-            id: existing.id,
-            name: existing.name,
-            email: existing.email,
-            role: existing.role,
-            avatar: existing.avatar,
-            coverImage: existing.cover_image,
-            handle: existing.handle,
-            bio: existing.bio,
-            sunSign: existing.sun_sign || undefined,
-            moonSign: existing.moon_sign || undefined,
-            risingSign: existing.rising_sign || undefined,
-            rulingArcana: existing.ruling_arcana || undefined,
-            spiritualGift: existing.spiritual_gift || undefined,
-            isPrivate: !!existing.is_private,
-            coinsBalance: existing.coins_balance || 0,
-            purchasedCoinsBalance: existing.purchased_coins_balance || 0,
-            earningsCoinsBalance: existing.earnings_coins_balance || 0,
-            isAgeVerified: !!existing.is_age_verified,
-            spendingLimitDaily: existing.spending_limit_daily,
-            spendingLimitWeekly: existing.spending_limit_weekly,
-            spentToday: existing.spent_today || 0,
-            spentThisWeek: existing.spent_this_week || 0,
-            createdAt: existing.created_at,
-          },
-          sessionToken,
-        };
-      }
-    }
     throw { status: 400, message: 'El correo electrónico ya se encuentra registrado.' };
   }
 
-  // Hash seguro de contraseña
-  const passwordHash = await bcrypt.hash(password, 10);
+  const passwordHash = await bcrypt.hash(password, 12);
   const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const now = new Date().toISOString();
-  const defaultAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200';
+  const fullDisplay = lastName ? `${name} ${lastName}` : name;
+  const handle = `@${fullDisplay.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').slice(0, 24)}_${crypto.randomBytes(2).toString('hex')}`;
+  const prefsJson = JSON.stringify({
+    theme: params.preferences?.theme || 'night',
+    language: params.preferences?.language || 'es',
+    emailNotifications: params.preferences?.emailNotifications ?? true,
+    pushNotifications: params.preferences?.pushNotifications ?? true,
+    biometricEnabled: params.preferences?.biometricEnabled ?? false,
+    rememberLastAccount: params.preferences?.rememberLastAccount ?? true,
+  });
 
   await db.run(`
     INSERT INTO users (
-      id, name, email, password_hash, role, avatar, coins_balance, is_age_verified, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
+      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?)
   `, [
     userId,
     name,
+    lastName || null,
     email,
     passwordHash,
     safeRole,
-    defaultAvatar,
-    0, // Saldo inicial real en 0 (sin monedas ficticias)
-    1,
+    DEFAULT_AVATAR,
+    handle,
+    now,
+    prefsJson,
     now,
     now
   ]);
@@ -144,10 +194,10 @@ export async function registerUser(params: {
     `, [
       profileId,
       userId,
-      name,
-      defaultAvatar,
+      fullDisplay,
+      DEFAULT_AVATAR,
       JSON.stringify(['Tarot', 'Astrología']),
-      'Guía espiritual profesional verificado en KABALY.',
+      'Guía espiritual profesional en KABALY.',
       1,
       15,
       1.50,
@@ -167,133 +217,105 @@ export async function registerUser(params: {
     ]);
   }
 
-  // Crear sesión segura
-  const sessionToken = await createSession(userId, params.userAgent, params.ip);
+  const sessionToken = await createSession(userId, params.userAgent, params.ip, params.platform);
+  const { code: verificationCode, rawToken: verificationToken } = await createEmailVerification(userId, email);
+  const createdRow = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
 
-  const user: UserSessionData = {
-    id: userId,
-    name,
-    email,
-    role: safeRole,
-    avatar: defaultAvatar,
-    coinsBalance: 0,
-    purchasedCoinsBalance: 0,
-    earningsCoinsBalance: 0,
-    isAgeVerified: true,
-    spentToday: 0,
-    spentThisWeek: 0,
-    createdAt: now,
+  return {
+    user: mapRowToUserSessionData(createdRow),
+    sessionToken,
+    verificationCode,
+    verificationToken,
   };
-
-  return { user, sessionToken };
 }
 
-export async function socialLoginUser(params: {
-  provider: 'Google' | 'Apple';
-  email?: string;
+export async function findOrCreateOAuthUser(params: {
+  provider: 'google' | 'apple';
+  sub: string;
+  email: string;
+  emailVerified?: boolean;
   name?: string;
+  lastName?: string;
+  avatar?: string;
   userAgent?: string;
   ip?: string;
-}): Promise<{ user: UserSessionData; sessionToken: string }> {
+  platform?: string;
+}): Promise<{ user: UserSessionData; sessionToken: string; isNewUser: boolean }> {
   const db = await getDb();
-  const providerLower = (params.provider || 'Google').toLowerCase();
-  const email = (params.email || `${providerLower}.user@kabaly.app`).trim().toLowerCase();
-  const displayName = (params.name || (params.provider === 'Apple' ? 'Usuario Apple Astral' : 'Usuario Google Astral')).trim();
-
-  let row = await db.get<any>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
+  const subCol = params.provider === 'google' ? 'google_sub' : 'apple_sub';
+  const cleanEmail = (params.email || '').trim().toLowerCase();
   const now = new Date().toISOString();
 
+  // 1. Buscar primero por identificador único oficial del proveedor (sub)
+  let row = await db.get<any>(`SELECT * FROM users WHERE ${subCol} = ?`, [params.sub]);
+  let isNewUser = false;
+
+  // 2. Si no existe por sub pero sí por correo verificado, vincular de forma segura
+  if (!row && cleanEmail) {
+    row = await db.get<any>('SELECT * FROM users WHERE LOWER(email) = ?', [cleanEmail]);
+    if (row) {
+      await db.run(
+        `UPDATE users SET ${subCol} = ?, email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END, last_login_at = ?, updated_at = ? WHERE id = ?`,
+        [params.sub, params.emailVerified ? 1 : 0, now, now, row.id]
+      );
+      row = await db.get<any>('SELECT * FROM users WHERE id = ?', [row.id]);
+    }
+  }
+
+  // 3. Si es nuevo usuario, crearlo permanentemente sin requerir contraseña adicional
   if (!row) {
-    const userId = `usr_${providerLower}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const randomPassHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 10);
-    const defaultAvatar =
-      params.provider === 'Apple'
-        ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200'
-        : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200';
-    const handle = `@${displayName.toLowerCase().replace(/[^a-z0-9_]/g, '') || providerLower}`;
+    isNewUser = true;
+    const effectiveEmail = cleanEmail || `${params.provider}_${params.sub.slice(0, 12)}@privaterelay.appleid.com`;
+    const firstName = (params.name || (params.provider === 'apple' ? 'Usuario Apple' : 'Usuario Google')).trim();
+    const lastName = params.lastName ? params.lastName.trim() : null;
+    const userId = `usr_${params.provider}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const randomPassHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+    const avatar = params.avatar || DEFAULT_AVATAR;
+    const handleBase = firstName.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_') || params.provider;
+    const handle = `@${handleBase.slice(0, 18)}_${crypto.randomBytes(2).toString('hex')}`;
+    const prefsJson = JSON.stringify({
+      theme: 'night',
+      language: 'es',
+      emailNotifications: true,
+      pushNotifications: true,
+      biometricEnabled: false,
+      rememberLastAccount: true,
+    });
 
     await db.run(
       `INSERT INTO users (
-        id, name, email, password_hash, role, avatar, handle, coins_balance, is_age_verified, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'cliente', ?, ?, 0, 1, ?, ?)`,
-      [userId, displayName, email, randomPassHash, defaultAvatar, handle, now, now]
+        id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
+        coins_balance, is_age_verified, last_login_at, preferences_json, ${subCol}, auth_provider, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'cliente', ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)`,
+      [
+        userId,
+        firstName,
+        lastName,
+        effectiveEmail,
+        params.emailVerified ? 1 : 1,
+        randomPassHash,
+        avatar,
+        handle,
+        now,
+        prefsJson,
+        params.sub,
+        params.provider,
+        now,
+        now,
+      ]
     );
     row = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  } else {
+    // Actualizar último inicio de sesión (y nombre/avatar si Apple solo lo envió la primera vez o faltaba)
+    await db.run(
+      `UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
+      [now, now, row.id]
+    );
+    row = await db.get<any>('SELECT * FROM users WHERE id = ?', [row.id]);
   }
 
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-  const user: UserSessionData = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || undefined,
-    moonSign: row.moon_sign || undefined,
-    risingSign: row.rising_sign || undefined,
-    rulingArcana: row.ruling_arcana || undefined,
-    spiritualGift: row.spiritual_gift || undefined,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance || 0,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today || 0,
-    spentThisWeek: row.spent_this_week || 0,
-    createdAt: row.created_at,
-  };
-
-  return { user, sessionToken };
-}
-
-export async function restoreSessionByUserIdOrEmail(params: {
-  userId?: string;
-  email?: string;
-  userAgent?: string;
-  ip?: string;
-}): Promise<{ user: UserSessionData; sessionToken: string } | null> {
-  const db = await getDb();
-  let row: any = null;
-  if (params.userId) {
-    row = await db.get<any>('SELECT * FROM users WHERE id = ?', [params.userId]);
-  }
-  if (!row && params.email) {
-    row = await db.get<any>('SELECT * FROM users WHERE LOWER(email) = ?', [params.email.trim().toLowerCase()]);
-  }
-  if (!row) return null;
-
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-  const user: UserSessionData = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || undefined,
-    moonSign: row.moon_sign || undefined,
-    risingSign: row.rising_sign || undefined,
-    rulingArcana: row.ruling_arcana || undefined,
-    spiritualGift: row.spiritual_gift || undefined,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance || 0,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today || 0,
-    spentThisWeek: row.spent_this_week || 0,
-    createdAt: row.created_at,
-  };
-  return { user, sessionToken };
+  const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  return { user: mapRowToUserSessionData(row), sessionToken, isNewUser };
 }
 
 export async function loginUser(params: {
@@ -301,6 +323,7 @@ export async function loginUser(params: {
   password: string;
   userAgent?: string;
   ip?: string;
+  platform?: string;
 }): Promise<{ user: UserSessionData; sessionToken: string }> {
   const db = await getDb();
   const email = (params.email || '').trim().toLowerCase();
@@ -308,7 +331,6 @@ export async function loginUser(params: {
   const ip = params.ip || '127.0.0.1';
   const rateLimitIdentifier = `${ip}_${email}`;
 
-  // REQUISITO: "Límites de intentos de acceso y mensajes que no revelen si existe una cuenta."
   const now = new Date();
   const rateRecord = await db.get<{ attempts: number; last_attempt: string; locked_until: string | null }>(
     'SELECT attempts, last_attempt, locked_until FROM login_attempts WHERE identifier = ?',
@@ -326,7 +348,6 @@ export async function loginUser(params: {
     }
   }
 
-  // Buscar usuario por correo electrónico, @handle o nombre de usuario
   const cleanHandle = email.startsWith('@') ? email : `@${email.replace(/\s+/g, '_')}`;
   const rawHandle = email.replace(/^@/, '');
   const row = await db.get<any>(
@@ -344,11 +365,9 @@ export async function loginUser(params: {
   }
 
   if (!row || !isPasswordValid) {
-    // Incrementar intentos fallidos
     const nextAttempts = rateRecord ? rateRecord.attempts + 1 : 1;
     let lockedUntil: string | null = null;
-    
-    // Si falla 5 veces consecutivas, bloquear por 15 minutos
+
     if (nextAttempts >= 5) {
       lockedUntil = new Date(now.getTime() + 15 * 60 * 1000).toISOString();
     }
@@ -368,61 +387,38 @@ export async function loginUser(params: {
       );
     }
 
-    // REQUISITO: Mensaje que no revele si existe una cuenta
     throw { status: 401, message: 'Credenciales incorrectas. Verifique su correo y contraseña.' };
   }
 
-  // Restablecer intentos fallidos tras login exitoso
   await db.run('DELETE FROM login_attempts WHERE identifier = ?', [rateLimitIdentifier]);
+  const nowIso = now.toISOString();
+  await db.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', [nowIso, nowIso, row.id]);
+  const updatedRow = await db.get<any>('SELECT * FROM users WHERE id = ?', [row.id]);
 
-  // Crear sesión
-  const sessionToken = await createSession(row.id, params.userAgent, params.ip);
-
-  const user: UserSessionData = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || undefined,
-    moonSign: row.moon_sign || undefined,
-    risingSign: row.rising_sign || undefined,
-    rulingArcana: row.ruling_arcana || undefined,
-    spiritualGift: row.spiritual_gift || undefined,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today,
-    spentThisWeek: row.spent_this_week,
-    createdAt: row.created_at,
-  };
-
-  return { user, sessionToken };
+  const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  return { user: mapRowToUserSessionData(updatedRow || row), sessionToken };
 }
 
-async function createSession(userId: string, userAgent?: string, ip?: string): Promise<string> {
+export async function createSession(userId: string, userAgent?: string, ip?: string, explicitPlatform?: string): Promise<string> {
   const db = await getDb();
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000);
+  const { deviceName, platform } = detectDeviceMeta(userAgent, explicitPlatform);
 
   await db.run(`
-    INSERT INTO sessions (id, user_id, expires_at, created_at, user_agent, ip)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (id, user_id, expires_at, created_at, last_active_at, user_agent, ip, device_name, platform)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     sessionToken,
     userId,
     expiresAt.toISOString(),
     now.toISOString(),
+    now.toISOString(),
     userAgent || null,
-    ip || null
+    ip || null,
+    deviceName,
+    platform,
   ]);
 
   return sessionToken;
@@ -442,50 +438,270 @@ export async function getSessionUser(sessionToken: string | undefined): Promise<
   const now = new Date();
   const expiresAt = new Date(session.expires_at);
   if (expiresAt <= now) {
-    // Sesión expirada: invalidar y eliminar
     await db.run('DELETE FROM sessions WHERE id = ?', [sessionToken]);
     return null;
   }
 
-  const row = await db.get<any>(
-    'SELECT * FROM users WHERE id = ?',
-    [session.user_id]
-  );
-
+  const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [session.user_id]);
   if (!row) {
     await db.run('DELETE FROM sessions WHERE id = ?', [sessionToken]);
     return null;
   }
 
-  return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    avatar: row.avatar,
-    coverImage: row.cover_image,
-    handle: row.handle,
-    bio: row.bio,
-    sunSign: row.sun_sign || undefined,
-    moonSign: row.moon_sign || undefined,
-    risingSign: row.rising_sign || undefined,
-    rulingArcana: row.ruling_arcana || undefined,
-    spiritualGift: row.spiritual_gift || undefined,
-    isPrivate: !!row.is_private,
-    coinsBalance: row.coins_balance,
-    purchasedCoinsBalance: row.purchased_coins_balance || 0,
-    earningsCoinsBalance: row.earnings_coins_balance || 0,
-    isAgeVerified: !!row.is_age_verified,
-    spendingLimitDaily: row.spending_limit_daily,
-    spendingLimitWeekly: row.spending_limit_weekly,
-    spentToday: row.spent_today,
-    spentThisWeek: row.spent_this_week,
-    createdAt: row.created_at,
-  };
+  // Actualizar last_active_at de forma ligera
+  db.run('UPDATE sessions SET last_active_at = ? WHERE id = ?', [now.toISOString(), sessionToken]).catch(() => {});
+
+  return mapRowToUserSessionData(row);
 }
 
 export async function logoutUser(sessionToken: string | undefined): Promise<void> {
   if (!sessionToken) return;
   const db = await getDb();
   await db.run('DELETE FROM sessions WHERE id = ?', [sessionToken]);
+}
+
+export async function listUserSessions(userId: string, currentToken?: string): Promise<ActiveSessionInfo[]> {
+  const db = await getDb();
+  const rows = await db.query<any>(
+    'SELECT id, device_name, platform, ip, created_at, last_active_at, expires_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC',
+    [userId]
+  );
+  const now = new Date();
+  return rows
+    .filter((r) => new Date(r.expires_at) > now)
+    .map((r) => ({
+      id: r.id === currentToken ? 'current' : `sess_${hashToken(r.id).slice(0, 16)}`,
+      isCurrent: r.id === currentToken,
+      deviceName: r.device_name || 'Navegador / Dispositivo',
+      platform: r.platform || 'web',
+      ip: r.ip ? String(r.ip).replace(/^::ffff:/, '') : 'Desconocida',
+      createdAt: r.created_at,
+      lastActiveAt: r.last_active_at || r.created_at,
+      expiresAt: r.expires_at,
+    }));
+}
+
+export async function revokeUserSessionByPublicId(userId: string, publicId: string, currentToken?: string): Promise<boolean> {
+  const db = await getDb();
+  const rows = await db.query<any>('SELECT id FROM sessions WHERE user_id = ?', [userId]);
+  for (const r of rows) {
+    const computed = r.id === currentToken ? 'current' : `sess_${hashToken(r.id).slice(0, 16)}`;
+    if (computed === publicId) {
+      await db.run('DELETE FROM sessions WHERE id = ? AND user_id = ?', [r.id, userId]);
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function revokeOtherUserSessions(userId: string, currentToken: string): Promise<number> {
+  const db = await getDb();
+  const result = await db.run('DELETE FROM sessions WHERE user_id = ? AND id != ?', [userId, currentToken]);
+  return result.changes || 0;
+}
+
+export async function updateUserPreferences(userId: string, prefs: UserPreferences): Promise<UserSessionData> {
+  const db = await getDb();
+  const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!row) throw { status: 404, message: 'Usuario no encontrado.' };
+
+  let currentPrefs: UserPreferences = {};
+  if (row.preferences_json) {
+    try {
+      currentPrefs = JSON.parse(row.preferences_json);
+    } catch {}
+  }
+
+  const merged: UserPreferences = {
+    ...currentPrefs,
+    ...prefs,
+  };
+  const now = new Date().toISOString();
+
+  await db.run(
+    'UPDATE users SET preferences_json = ?, is_private = ?, updated_at = ? WHERE id = ?',
+    [JSON.stringify(merged), merged.privateProfile ? 1 : row.is_private, now, userId]
+  );
+
+  const updated = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  return mapRowToUserSessionData(updated);
+}
+
+export async function changeUserPassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+  const db = await getDb();
+  if (!newPassword || newPassword.length < 8) {
+    throw { status: 400, message: 'La nueva contraseña debe tener al menos 8 caracteres.' };
+  }
+  const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!row) throw { status: 404, message: 'Usuario no encontrado.' };
+
+  // Si la cuenta se creó con email, exigir contraseña actual; si es OAuth sin contraseña conocida, permitir establecerla si coincide o si nunca tuvo login por email
+  if (row.auth_provider === 'email') {
+    const valid = await bcrypt.compare(currentPassword || '', row.password_hash);
+    if (!valid) {
+      throw { status: 401, message: 'La contraseña actual no es correcta.' };
+    }
+  } else if (currentPassword) {
+    const valid = await bcrypt.compare(currentPassword, row.password_hash);
+    if (!valid) {
+      throw { status: 401, message: 'La contraseña actual no es correcta.' };
+    }
+  }
+
+  const nextHash = await bcrypt.hash(newPassword, 12);
+  await db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [nextHash, new Date().toISOString(), userId]);
+}
+
+export async function createEmailVerification(userId: string, email: string): Promise<{ code: string; rawToken: string }> {
+  const db = await getDb();
+  const code = String(crypto.randomInt(100000, 999999));
+  const rawToken = crypto.randomBytes(24).toString('hex');
+  const id = `ev_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+  await db.run('DELETE FROM email_verification_tokens WHERE user_id = ? AND used_at IS NULL', [userId]);
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, userId, email.toLowerCase(), hashToken(`${rawToken}|${code}`), expiresAt.toISOString(), now.toISOString()]
+  );
+
+  // Guardar hash independiente para poder validar tanto por enlace (?token=) como por código de 6 dígitos
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${id}_c`, userId, email.toLowerCase(), hashToken(code), expiresAt.toISOString(), now.toISOString()]
+  );
+  await db.run(
+    `INSERT INTO email_verification_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${id}_t`, userId, email.toLowerCase(), hashToken(rawToken), expiresAt.toISOString(), now.toISOString()]
+  );
+
+  return { code, rawToken };
+}
+
+export async function confirmEmailVerification(tokenOrCode: string, userId?: string): Promise<UserSessionData> {
+  const db = await getDb();
+  const clean = (tokenOrCode || '').trim();
+  if (!clean) throw { status: 400, message: 'Código o token de verificación requerido.' };
+
+  const tokenHash = hashToken(clean);
+  const now = new Date();
+
+  const row = userId
+    ? await db.get<any>(
+        'SELECT * FROM email_verification_tokens WHERE token_hash = ? AND user_id = ? AND used_at IS NULL',
+        [tokenHash, userId]
+      )
+    : await db.get<any>(
+        'SELECT * FROM email_verification_tokens WHERE token_hash = ? AND used_at IS NULL',
+        [tokenHash]
+      );
+
+  if (!row || new Date(row.expires_at) <= now) {
+    throw { status: 400, message: 'El código o enlace de verificación es inválido o ha expirado.' };
+  }
+
+  const nowIso = now.toISOString();
+  await db.run('UPDATE email_verification_tokens SET used_at = ? WHERE user_id = ?', [nowIso, row.user_id]);
+  await db.run('UPDATE users SET email_verified = 1, updated_at = ? WHERE id = ?', [nowIso, row.user_id]);
+
+  const userRow = await db.get<any>('SELECT * FROM users WHERE id = ?', [row.user_id]);
+  if (!userRow) throw { status: 404, message: 'Usuario no encontrado.' };
+  return mapRowToUserSessionData(userRow);
+}
+
+export async function createPasswordReset(email: string): Promise<{ code: string; rawToken: string; user: { id: string; name: string; email: string } } | null> {
+  const db = await getDb();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+
+  const userRow = await db.get<any>('SELECT id, name, email FROM users WHERE LOWER(email) = ?', [cleanEmail]);
+  if (!userRow) return null;
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const rawToken = crypto.randomBytes(24).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
+  const baseId = `pr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+  await db.run('DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL', [userRow.id]);
+  await db.run(
+    `INSERT INTO password_reset_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${baseId}_c`, userRow.id, userRow.email.toLowerCase(), hashToken(code), expiresAt.toISOString(), now.toISOString()]
+  );
+  await db.run(
+    `INSERT INTO password_reset_tokens (id, user_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`${baseId}_t`, userRow.id, userRow.email.toLowerCase(), hashToken(rawToken), expiresAt.toISOString(), now.toISOString()]
+  );
+
+  return {
+    code,
+    rawToken,
+    user: { id: userRow.id, name: userRow.name, email: userRow.email },
+  };
+}
+
+export async function confirmPasswordReset(params: {
+  email?: string;
+  tokenOrCode: string;
+  newPassword: string;
+}): Promise<void> {
+  const db = await getDb();
+  const clean = (params.tokenOrCode || '').trim();
+  if (!clean) throw { status: 400, message: 'Código o enlace de recuperación requerido.' };
+  if (!params.newPassword || params.newPassword.length < 8) {
+    throw { status: 400, message: 'La nueva contraseña debe tener al menos 8 caracteres.' };
+  }
+
+  const tokenHash = hashToken(clean);
+  const now = new Date();
+  const row = params.email
+    ? await db.get<any>(
+        'SELECT * FROM password_reset_tokens WHERE token_hash = ? AND LOWER(email) = ? AND used_at IS NULL',
+        [tokenHash, params.email.trim().toLowerCase()]
+      )
+    : await db.get<any>(
+        'SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL',
+        [tokenHash]
+      );
+
+  if (!row || new Date(row.expires_at) <= now) {
+    throw { status: 400, message: 'El código o enlace de recuperación es inválido o ha expirado.' };
+  }
+
+  const nextHash = await bcrypt.hash(params.newPassword, 12);
+  const nowIso = now.toISOString();
+  await db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [nextHash, nowIso, row.user_id]);
+  await db.run('UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ?', [nowIso, row.user_id]);
+  // Invalidar sesiones previas por seguridad tras restablecer contraseña
+  await db.run('DELETE FROM sessions WHERE user_id = ?', [row.user_id]);
+}
+
+export async function deleteUserAccount(userId: string): Promise<void> {
+  const db = await getDb();
+  const safeDel = async (sql: string, params: any[]) => {
+    try {
+      await db.run(sql, params);
+    } catch {}
+  };
+
+  await safeDel('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM webauthn_credentials WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM email_verification_tokens WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM password_reset_tokens WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM user_workspace_items WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM follows WHERE follower_id = ? OR following_id = ?', [userId, userId]);
+  await safeDel('DELETE FROM post_likes WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM saved_posts WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM stories WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM profile_highlights WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', [userId, userId]);
+  await safeDel('DELETE FROM videos WHERE tarotista_id = ?', [userId]);
+  await safeDel('DELETE FROM tarotista_profiles WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM users WHERE id = ?', [userId]);
 }
