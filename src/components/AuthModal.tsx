@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { UserRole } from '../types';
+import { saveKnownAccount, saveSecureToken } from '../utils/nativeBridge';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -63,10 +64,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       if (data.sessionToken) {
-        localStorage.setItem('kabaly_session_token', data.sessionToken);
+        await saveSecureToken(data.sessionToken);
       }
       if (data.user) {
         localStorage.setItem('kabaly_user', JSON.stringify(data.user));
+        saveKnownAccount(data.user, data.sessionToken);
       }
       onAuthSuccess(data.user, data.sessionToken);
       resetForm();
@@ -126,7 +128,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (sunSign && data.user) {
         await fetch('/api/users/profile', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(data.sessionToken ? { Authorization: `Bearer ${data.sessionToken}` } : {}),
+          },
           body: JSON.stringify({
             name: data.user.name,
             handle: data.user.handle || `@${data.user.name.toLowerCase().replace(/\s+/g, '')}`,
@@ -139,10 +144,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       if (data.sessionToken) {
-        localStorage.setItem('kabaly_session_token', data.sessionToken);
+        await saveSecureToken(data.sessionToken);
       }
       if (data.user) {
         localStorage.setItem('kabaly_user', JSON.stringify(data.user));
+        saveKnownAccount(data.user, data.sessionToken);
       }
       onAuthSuccess(data.user, data.sessionToken);
       resetForm();

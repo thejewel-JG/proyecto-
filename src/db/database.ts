@@ -211,9 +211,15 @@ class MysqlDatabase implements IDatabase {
 
 let dbInstance: IDatabase | null = null;
 let lastDbError: string | null = null;
+let activeDbClient: 'mysql' | 'sqlite' | 'sqljs' = 'sqlite';
+let mysqlFallbackReason: string | null = null;
 
 export function getDbError(): string | null {
   return dbInstance ? null : lastDbError;
+}
+
+export function getDbStatus(): { client: 'mysql' | 'sqlite' | 'sqljs'; mysqlFallbackReason: string | null } {
+  return { client: activeDbClient, mysqlFallbackReason };
 }
 
 export async function getDb(): Promise<IDatabase> {
@@ -224,9 +230,11 @@ export async function getDb(): Promise<IDatabase> {
 async function createSqliteFallback(sqlitePath: string): Promise<IDatabase> {
   try {
     console.log(`[Database] Inicializando base de datos relacional SQLite (better-sqlite3) en: ${sqlitePath}`);
+    activeDbClient = 'sqlite';
     return new SqliteDatabase(sqlitePath);
   } catch (err: any) {
     console.warn(`[Database] better-sqlite3 no disponible (${err.message}). Activando motor SQLite puro (sql.js) en: ${sqlitePath}`);
+    activeDbClient = 'sqljs';
     const initSqlJs = req('sql.js');
     const SQL = await initSqlJs();
     return new SqlJsDatabase(SQL, sqlitePath);
@@ -240,37 +248,54 @@ export async function initDatabase(customPath?: string): Promise<IDatabase> {
   const sqlitePath = customPath || process.env.SQLITE_PATH || path.join(process.cwd(), 'kabaly.db');
 
   if (dbClient === 'mysql' && !customPath) {
-    const host = process.env.DB_HOST || '127.0.0.1';
+    const configuredHost = process.env.DB_HOST || '127.0.0.1';
+    const hostsToTry = configuredHost === '127.0.0.1' ? ['127.0.0.1', 'localhost'] : [configuredHost];
     const user = process.env.DB_USER || 'u141101294_kabaly';
     const password = process.env.DB_PASSWORD || 'Wattpad_3317';
     const database = process.env.DB_NAME || 'u141101294_kabaly';
     const port = process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306;
 
-    try {
-      console.log(`[Database] Conectando a MySQL (${database}@${host}:${port})...`);
-      const pool = mysql.createPool({
-        host,
-        user,
-        password,
-        database,
-        port,
-        waitForConnections: true,
-        connectionLimit: 10,
-        queueLimit: 0,
-        connectTimeout: 4000,
-      });
+    let connectedPool: mysql.Pool | null = null;
+    let lastErrMsg = '';
 
-      const conn = await pool.getConnection();
-      conn.release();
-      console.log(`[Database] Conectado exitosamente a MySQL (${database}@${host})`);
-      dbInstance = new MysqlDatabase(pool);
+    for (const host of hostsToTry) {
+      try {
+        console.log(`[Database] Conectando a MySQL (${database}@${host}:${port})...`);
+        const pool = mysql.createPool({
+          host,
+          user,
+          password,
+          database,
+          port,
+          waitForConnections: true,
+          connectionLimit: 10,
+          queueLimit: 0,
+          connectTimeout: 10000,
+        });
+
+        const conn = await pool.getConnection();
+        conn.release();
+        console.log(`[Database] Conectado exitosamente a MySQL (${database}@${host})`);
+        connectedPool = pool;
+        break;
+      } catch (err: any) {
+        lastErrMsg = err?.message || String(err);
+      }
+    }
+
+    if (connectedPool) {
+      dbInstance = new MysqlDatabase(connectedPool);
+      activeDbClient = 'mysql';
+      mysqlFallbackReason = null;
       lastDbError = null;
-    } catch (err: any) {
-      console.warn(`[Database] MySQL (${host}:${port}) no disponible (${err.message}). Activando respaldo automático SQLite local...`);
+    } else {
+      mysqlFallbackReason = lastErrMsg;
+      console.warn(`[Database] MySQL (${configuredHost}:${port}) no disponible (${lastErrMsg}). Activando respaldo automático SQLite local...`);
       dbInstance = await createSqliteFallback(sqlitePath);
       lastDbError = null;
     }
   } else {
+    mysqlFallbackReason = null;
     dbInstance = await createSqliteFallback(sqlitePath);
     lastDbError = null;
   }

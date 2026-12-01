@@ -58,6 +58,9 @@ function normalizeMysqlSqlAndParams(sql, params = []) {
 function getDbError() {
   return dbInstance ? null : lastDbError;
 }
+function getDbStatus() {
+  return { client: activeDbClient, mysqlFallbackReason };
+}
 async function getDb() {
   if (dbInstance) return dbInstance;
   return await initDatabase();
@@ -65,9 +68,11 @@ async function getDb() {
 async function createSqliteFallback(sqlitePath) {
   try {
     console.log(`[Database] Inicializando base de datos relacional SQLite (better-sqlite3) en: ${sqlitePath}`);
+    activeDbClient = "sqlite";
     return new SqliteDatabase(sqlitePath);
   } catch (err) {
     console.warn(`[Database] better-sqlite3 no disponible (${err.message}). Activando motor SQLite puro (sql.js) en: ${sqlitePath}`);
+    activeDbClient = "sqljs";
     const initSqlJs = req("sql.js");
     const SQL = await initSqlJs();
     return new SqlJsDatabase(SQL, sqlitePath);
@@ -79,35 +84,50 @@ async function initDatabase(customPath) {
   const dbClient = process.env.DB_CLIENT || (isProd || hasMysqlConfig ? "mysql" : "sqlite");
   const sqlitePath = customPath || process.env.SQLITE_PATH || import_path.default.join(process.cwd(), "kabaly.db");
   if (dbClient === "mysql" && !customPath) {
-    const host = process.env.DB_HOST || "127.0.0.1";
+    const configuredHost = process.env.DB_HOST || "127.0.0.1";
+    const hostsToTry = configuredHost === "127.0.0.1" ? ["127.0.0.1", "localhost"] : [configuredHost];
     const user = process.env.DB_USER || "u141101294_kabaly";
     const password = process.env.DB_PASSWORD || "Wattpad_3317";
     const database = process.env.DB_NAME || "u141101294_kabaly";
     const port = process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306;
-    try {
-      console.log(`[Database] Conectando a MySQL (${database}@${host}:${port})...`);
-      const pool = import_promise.default.createPool({
-        host,
-        user,
-        password,
-        database,
-        port,
-        waitForConnections: true,
-        connectionLimit: 10,
-        queueLimit: 0,
-        connectTimeout: 4e3
-      });
-      const conn = await pool.getConnection();
-      conn.release();
-      console.log(`[Database] Conectado exitosamente a MySQL (${database}@${host})`);
-      dbInstance = new MysqlDatabase(pool);
+    let connectedPool = null;
+    let lastErrMsg = "";
+    for (const host of hostsToTry) {
+      try {
+        console.log(`[Database] Conectando a MySQL (${database}@${host}:${port})...`);
+        const pool = import_promise.default.createPool({
+          host,
+          user,
+          password,
+          database,
+          port,
+          waitForConnections: true,
+          connectionLimit: 10,
+          queueLimit: 0,
+          connectTimeout: 1e4
+        });
+        const conn = await pool.getConnection();
+        conn.release();
+        console.log(`[Database] Conectado exitosamente a MySQL (${database}@${host})`);
+        connectedPool = pool;
+        break;
+      } catch (err) {
+        lastErrMsg = err?.message || String(err);
+      }
+    }
+    if (connectedPool) {
+      dbInstance = new MysqlDatabase(connectedPool);
+      activeDbClient = "mysql";
+      mysqlFallbackReason = null;
       lastDbError = null;
-    } catch (err) {
-      console.warn(`[Database] MySQL (${host}:${port}) no disponible (${err.message}). Activando respaldo autom\xE1tico SQLite local...`);
+    } else {
+      mysqlFallbackReason = lastErrMsg;
+      console.warn(`[Database] MySQL (${configuredHost}:${port}) no disponible (${lastErrMsg}). Activando respaldo autom\xE1tico SQLite local...`);
       dbInstance = await createSqliteFallback(sqlitePath);
       lastDbError = null;
     }
   } else {
+    mysqlFallbackReason = null;
     dbInstance = await createSqliteFallback(sqlitePath);
     lastDbError = null;
   }
@@ -1111,7 +1131,7 @@ async function runMigrations(db) {
     console.log("[Database] Migraci\xF3n 012_purge_leftover_test_users completada.");
   }
 }
-var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError;
+var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError, activeDbClient, mysqlFallbackReason;
 var init_database = __esm({
   "src/db/database.ts"() {
     import_path = __toESM(require("path"), 1);
@@ -1257,6 +1277,8 @@ var init_database = __esm({
     };
     dbInstance = null;
     lastDbError = null;
+    activeDbClient = "sqlite";
+    mysqlFallbackReason = null;
   }
 });
 
@@ -6955,8 +6977,11 @@ async function createServerApp() {
   app.use("/uploads", import_express.default.static(uploadsDir));
   app.get("/api/health", (req2, res) => {
     const dbErr = getDbError();
+    const dbStatus = getDbStatus();
     res.status(dbErr ? 503 : 200).json({
       status: dbErr ? "database_error" : "ok",
+      dbClient: dbStatus.client,
+      mysqlFallbackReason: dbStatus.mysqlFallbackReason,
       error: dbErr,
       time: (/* @__PURE__ */ new Date()).toISOString()
     });

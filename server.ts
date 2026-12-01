@@ -10,7 +10,7 @@ import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 
-import { initDatabase, getDb, getDbError } from './src/db/database';
+import { initDatabase, getDb, getDbError, getDbStatus } from './src/db/database';
 import {
   registerUser,
   loginUser,
@@ -236,8 +236,11 @@ export async function createServerApp() {
   // Health check
   app.get('/api/health', (req, res) => {
     const dbErr = getDbError();
+    const dbStatus = getDbStatus();
     res.status(dbErr ? 503 : 200).json({
       status: dbErr ? 'database_error' : 'ok',
+      dbClient: dbStatus.client,
+      mysqlFallbackReason: dbStatus.mysqlFallbackReason,
       error: dbErr,
       time: new Date().toISOString()
     });
