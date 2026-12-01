@@ -85,7 +85,7 @@ import {
   searchSocialNetwork,
 } from './src/db/repo';
 import { uploadMediaMiddleware, uploadPrivateChatMiddleware, PRIVATE_CHAT_DIR } from './src/middleware/upload';
-import { initialCoinPackages, initialGifts, initialLiveStreams } from './src/data/initialData';
+import { initialCoinPackages, initialGifts } from './src/data/initialData';
 import {
   getActiveCoinPackages,
   getCoinOrderById,
@@ -348,28 +348,21 @@ export async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
+        tarotistaAvatar: r.tarotista_avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
         title: r.title,
         category: r.category || 'Tarot',
-        viewersCount: r.viewer_count || 12,
+        viewersCount: r.viewer_count || 1,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: 'https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4',
         queueUsers: [],
       }));
 
-      // Combinar emisiones reales activas en base de datos con las salas base sin duplicar IDs
-      const seenStreamIds = new Set(mappedDbStreams.map((s: any) => s.id));
-      const combinedLiveStreams = [
-        ...mappedDbStreams,
-        ...initialLiveStreams.filter(s => !seenStreamIds.has(s.id)),
-      ];
-
       res.json({
         currentUser,
         tarotistaProfiles: publicTarotistas,
         videos: publicVideos,
-        liveStreams: combinedLiveStreams,
+        liveStreams: mappedDbStreams,
         reviews: publicReviews,
         gifts: giftCatalog,
         consultations: userConsultations,
@@ -1332,10 +1325,10 @@ export async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
+        tarotistaAvatar: r.tarotista_avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
         title: r.title,
         category: r.category || 'Tarot',
-        viewersCount: r.viewer_count || 18,
+        viewersCount: r.viewer_count || 1,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: 'https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4',
@@ -1348,16 +1341,11 @@ export async function createServerApp() {
   });
 
   // 9.3d Iniciar un nuevo directo en vivo (Go Live)
-  app.post('/api/streams/start', async (req, res) => {
+  app.post('/api/streams/start', requireAuth, async (req, res) => {
     try {
       const db = await getDb();
-      const user = req.user || {
-        id: 'usr_tarotista_1',
-        name: 'Oráculo KABALY',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-        role: 'tarotista',
-      };
-      const title = (req.body?.title || `Directo Espiritual de ${user.name} ✨`).trim().slice(0, 140);
+      const user = req.user!;
+      const title = (req.body?.title || `Directo de ${user.name} ✨`).trim().slice(0, 140);
       const category = (req.body?.category || 'Tarot').trim();
       const streamVideoUrl =
         req.body?.streamVideoUrl ||

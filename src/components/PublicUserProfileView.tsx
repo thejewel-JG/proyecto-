@@ -3,44 +3,6 @@ import { PublicUserProfile, Review, User, Video, ProfileHighlight } from '../typ
 import { FollowsListModal } from './FollowsListModal';
 import { CommentsDrawer } from './CommentsDrawer';
 
-const DEFAULT_HIGHLIGHTS = [
-  {
-    id: 'hl_tiradas',
-    title: 'Tiradas',
-    icon: 'style',
-    image: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=600',
-    caption: 'Arcanos Mayores y lecturas evolutivas de alta precisión energética ✨',
-  },
-  {
-    id: 'hl_rituales',
-    title: 'Rituales',
-    icon: 'local_fire_department',
-    image: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?auto=format&fit=crop&q=80&w=600',
-    caption: 'Velas consagradas, salvia blanca y apertura de caminos en luna llena 🕯️',
-  },
-  {
-    id: 'hl_testimonios',
-    title: 'Reseñas ★',
-    icon: 'workspace_premium',
-    image: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&q=80&w=600',
-    caption: 'Más de 320 almas guiadas con 5.0★ de valoración verificada en KABALY 💜',
-  },
-  {
-    id: 'hl_horoscopo',
-    title: 'Astrología',
-    icon: 'auto_awesome',
-    image: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&q=80&w=600',
-    caption: 'Revolución solar, carta natal kármica y tránsitos planetarios 🪐',
-  },
-  {
-    id: 'hl_altar',
-    title: 'Mi Altar',
-    icon: 'flare',
-    image: 'https://images.unsplash.com/photo-1532968961962-8a0cb3a2d4f5?auto=format&fit=crop&q=80&w=600',
-    caption: 'Espacio sagrado de canalización y conexión espiritual diaria 🌙',
-  },
-];
-
 interface PublicUserProfileViewProps {
   userId?: string;
   targetUserId?: string;
@@ -75,7 +37,8 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
     type: 'followers',
   });
   const [activePostModal, setActivePostModal] = useState<Video | null>(null);
-  const [activeHighlightModal, setActiveHighlightModal] = useState<typeof DEFAULT_HIGHLIGHTS[0] | null>(null);
+  const [highlights, setHighlights] = useState<ProfileHighlight[]>([]);
+  const [activeHighlightModal, setActiveHighlightModal] = useState<ProfileHighlight | null>(null);
   const [showCommentsDrawer, setShowCommentsDrawer] = useState(false);
   const [doubleTapHeart, setDoubleTapHeart] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -89,12 +52,21 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
     if (!viewedUserId) return;
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/users/${encodeURIComponent(viewedUserId)}/public`);
+      const [res, hlRes] = await Promise.all([
+        fetch(`/api/users/${encodeURIComponent(viewedUserId)}/public`),
+        fetch(`/api/users/${encodeURIComponent(viewedUserId)}/highlights`).catch(() => null),
+      ]);
       if (res.ok) {
         const data = await res.json();
         setProfile(data.profile || null);
       } else {
         setProfile(null);
+      }
+      if (hlRes && hlRes.ok) {
+        const hlData = await hlRes.json();
+        setHighlights(Array.isArray(hlData.highlights) ? hlData.highlights : []);
+      } else {
+        setHighlights([]);
       }
     } catch (e) {
       console.error(e);
@@ -244,26 +216,38 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
 
         {/* Handle & Online Status Pill */}
         <div className="flex items-center gap-2.5 mt-1">
-          <span className="text-xs text-[#A09BAE] font-medium">{profile.handle || '@luna_astral'}</span>
-          <span className="bg-emerald-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>En línea</span>
+          <span className="text-xs text-[#A09BAE] font-medium">
+            {profile.handle || `@${profile.name.toLowerCase().replace(/\s+/g, '_')}`}
           </span>
+          {tar?.availability === 'online' && (
+            <span className="bg-emerald-950/70 border border-emerald-500/40 text-emerald-400 text-[10px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>En línea</span>
+            </span>
+          )}
         </div>
 
         {/* Rating and Social Stats Row */}
         <div className="flex items-center justify-center gap-3 sm:gap-4 text-xs mt-3 text-[#F7E7C1]">
-          <div className="flex items-center gap-1 text-[#E5B54F] font-semibold">
-            <span>★</span>
-            <span className="text-[#F7E7C1] font-bold">{tar ? tar.ratingAverage.toFixed(1) : '5.0'}</span>
-            <span className="text-[#A09BAE] text-[11px]">({tar ? tar.totalReviews : '326'} reseñas)</span>
-          </div>
-          <span className="text-white/20">•</span>
+          {tar && (
+            <>
+              <div className="flex items-center gap-1 text-[#E5B54F] font-semibold">
+                <span>★</span>
+                <span className="text-[#F7E7C1] font-bold">
+                  {tar.totalReviews > 0 ? tar.ratingAverage.toFixed(1) : 'Nuevo'}
+                </span>
+                {tar.totalReviews > 0 && (
+                  <span className="text-[#A09BAE] text-[11px]">({tar.totalReviews} reseñas)</span>
+                )}
+              </div>
+              <span className="text-white/20">•</span>
+            </>
+          )}
           <button
             onClick={() => setFollowsModal({ isOpen: true, type: 'followers' })}
             className="hover:text-[#E5B54F] transition-colors"
           >
-            <span className="font-bold text-[#F7E7C1]">3,4K</span>{' '}
+            <span className="font-bold text-[#F7E7C1]">{profile.followersCount || 0}</span>{' '}
             <span className="text-[#A09BAE]">Seguidores</span>
           </button>
           <span className="text-white/20">•</span>
@@ -271,27 +255,31 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
             onClick={() => setFollowsModal({ isOpen: true, type: 'following' })}
             className="hover:text-[#E5B54F] transition-colors"
           >
-            <span className="font-bold text-[#F7E7C1]">128</span>{' '}
+            <span className="font-bold text-[#F7E7C1]">{profile.followingCount || 0}</span>{' '}
             <span className="text-[#A09BAE]">Siguiendo</span>
           </button>
         </div>
 
-        {/* Specialties Tags (Pills with purple background and subtle border) */}
-        <div className="flex flex-wrap justify-center gap-2 mt-3.5">
-          {((tar && tar.specialties.length > 0) ? tar.specialties : ['Tarot', 'Astrología', 'Limpiezas energéticas']).map((s, idx) => (
-            <span
-              key={idx}
-              className="px-3 py-1 rounded-full bg-[#24133A]/80 border border-[#E5B54F]/25 text-[#E2D9F3] text-xs font-medium"
-            >
-              {s}
-            </span>
-          ))}
-        </div>
+        {/* Specialties Tags (Real specialties only) */}
+        {tar && tar.specialties.length > 0 && (
+          <div className="flex flex-wrap justify-center gap-2 mt-3.5">
+            {tar.specialties.map((s, idx) => (
+              <span
+                key={idx}
+                className="px-3 py-1 rounded-full bg-[#24133A]/80 border border-[#E5B54F]/25 text-[#E2D9F3] text-xs font-medium"
+              >
+                {s}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Bio */}
-        <p className="text-xs sm:text-[13px] text-[#D8CEF0]/90 max-w-md leading-relaxed mt-3 px-2">
-          {profile.bio || 'Guía espiritual y tarotista con más de 10 años de experiencia. Te ayudo a encontrar claridad, equilibrio y respuestas en tu camino. ✨'}
-        </p>
+        {(profile.bio || tar?.bio) && (
+          <p className="text-xs sm:text-[13px] text-[#D8CEF0]/90 max-w-md leading-relaxed mt-3 px-2">
+            {profile.bio || tar?.bio}
+          </p>
+        )}
 
         {/* Action Buttons Row */}
         <div className="flex items-center justify-center gap-2.5 w-full max-w-md mt-5">
@@ -336,29 +324,28 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
         </div>
 
         {/* Instagram-Style Story Highlights Row ("Auras Destacadas") */}
-        <div className="w-full max-w-md mt-5 pt-4 border-t border-white/10">
-          <div className="flex items-center justify-start sm:justify-center gap-4 overflow-x-auto no-scrollbar pb-1 px-1">
-            {DEFAULT_HIGHLIGHTS.map((hl) => (
-              <button
-                key={hl.id}
-                onClick={() => setActiveHighlightModal(hl)}
-                className="flex flex-col items-center gap-1.5 shrink-0 group"
-              >
-                <div className="w-14 h-14 rounded-full p-[2px] bg-gradient-to-tr from-[#E5B54F] via-[#9D4EDD] to-[#F7E7C1] group-hover:scale-105 transition-transform shadow-[0_0_12px_rgba(229,181,79,0.25)]">
-                  <div className="w-full h-full rounded-full overflow-hidden bg-[#0E071A] p-[1.5px] relative">
-                    <img src={hl.image} alt={hl.title} className="w-full h-full object-cover rounded-full opacity-85 group-hover:opacity-100" />
-                    <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-base text-[#F7E7C1] drop-shadow">{hl.icon}</span>
+        {highlights.length > 0 && (
+          <div className="w-full max-w-md mt-5 pt-4 border-t border-white/10">
+            <div className="flex items-center justify-start sm:justify-center gap-4 overflow-x-auto no-scrollbar pb-1 px-1">
+              {highlights.map((hl) => (
+                <button
+                  key={hl.id}
+                  onClick={() => setActiveHighlightModal(hl)}
+                  className="flex flex-col items-center gap-1.5 shrink-0 group"
+                >
+                  <div className="w-14 h-14 rounded-full p-[2px] bg-gradient-to-tr from-[#E5B54F] via-[#9D4EDD] to-[#F7E7C1] group-hover:scale-105 transition-transform shadow-[0_0_12px_rgba(229,181,79,0.25)]">
+                    <div className="w-full h-full rounded-full overflow-hidden bg-[#0E071A] p-[1.5px] relative">
+                      <img src={hl.coverUrl || hl.mediaUrl} alt={hl.title} className="w-full h-full object-cover rounded-full opacity-90 group-hover:opacity-100" />
                     </div>
                   </div>
-                </div>
-                <span className="text-[10px] text-[#D8CEF0] font-medium group-hover:text-[#E5B54F] transition-colors">
-                  {hl.title}
-                </span>
-              </button>
-            ))}
+                  <span className="text-[10px] text-[#D8CEF0] font-medium group-hover:text-[#E5B54F] transition-colors">
+                    {hl.title}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Navigation Content Tabs (Instagram + TikTok Hybrid Tabs with Icons) */}
@@ -392,10 +379,15 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
 
       {/* Tabs Content */}
       <div className="p-2.5 sm:p-3">
-        {/* PUBLICACIONES & VÍDEOS: 3-column TikTok/Instagram Grid with Pinned badge & view counters */}
+        {/* PUBLICACIONES & VÍDEOS: 3-column TikTok/Instagram Grid with Pinned badge & real likes counter */}
         {(activeTab === 'publicaciones' || activeTab === 'videos') && (
+          profile.posts.length === 0 ? (
+            <div className="text-center py-10 text-xs text-[#A09BAE]">
+              Aún no hay publicaciones en este perfil.
+            </div>
+          ) : (
           <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-            {profile.posts.map((post, idx) => (
+            {profile.posts.map((post) => (
               <div
                 key={post.id}
                 onClick={() => setActivePostModal(post)}
@@ -408,8 +400,8 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/25" />
 
-                {/* TikTok-style Pinned Badge on first post */}
-                {(idx === 0 || post.isPinned) && (
+                {/* TikTok-style Pinned Badge when actually pinned */}
+                {post.isPinned && (
                   <div className="absolute top-2 left-2 bg-[#E5B54F] text-[#0E071A] text-[9px] font-extrabold px-1.5 py-0.5 rounded flex items-center gap-0.5 shadow">
                     <span className="material-symbols-outlined text-[10px]">push_pin</span>
                     <span>Fijado</span>
@@ -421,23 +413,24 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
                   <span>▶</span>
                 </div>
 
-                {/* TikTok-style Views / Likes counter on bottom left */}
+                {/* Real likes counter on bottom left */}
                 <div className="absolute bottom-2 left-2 text-[10px] text-white/95 font-bold flex items-center gap-1 drop-shadow">
-                  <span>▷</span>
-                  <span>{((post.likes || 420) * 3.2).toFixed(1)}K</span>
+                  <span>♥</span>
+                  <span>{post.likes || 0}</span>
                 </div>
               </div>
             ))}
           </div>
+          )
         )}
 
         {/* DIRECTOS */}
         {activeTab === 'directos' && (
           <div className="p-6 text-center space-y-3">
             <span className="material-symbols-outlined text-4xl text-[#E5B54F]">sensors</span>
-            <h3 className="font-cinzel text-sm font-bold text-[#F7E7C1]">Próximos Rituales en Vivo</h3>
+            <h3 className="font-cinzel text-sm font-bold text-[#F7E7C1]">Directos en Vivo</h3>
             <p className="text-xs text-[#A09BAE] max-w-xs mx-auto">
-              Luna Astral transmitirá en directo el próximo plenilunio con tiradas interactivas y canalización grupal.
+              {tar ? tar.professionalName : profile.name} no tiene directos activos en este momento.
             </p>
           </div>
         )}
@@ -470,17 +463,30 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
         {activeTab === 'sobre_mi' && (
           <div className="p-4 space-y-4 text-xs text-[#D8CEF0] leading-relaxed">
             <div className="bg-[#160B24] border border-[#E5B54F]/20 rounded-2xl p-4 space-y-2">
-              <h4 className="font-cinzel text-sm font-bold text-[#E5B54F]">Trayectoria Espiritual</h4>
+              <h4 className="font-cinzel text-sm font-bold text-[#E5B54F]">Biografía</h4>
               <p>
-                Más de una década consagrada a la lectura del Tarot Marsellés y Egipcio, astrología evolutiva y limpiezas energéticas de espacios y auras. Formada en escuelas esotéricas de España e Iberoamérica.
+                {tar?.bio || profile.bio || 'Este perfil aún no ha añadido una biografía detallada.'}
               </p>
+              {tar && (
+                <div className="flex flex-wrap gap-2 pt-2 text-[11px] text-[#A09BAE]">
+                  {tar.experienceYears > 0 && <span>✦ {tar.experienceYears} años de experiencia</span>}
+                  {tar.country && <span>· 📍 {tar.country}</span>}
+                  {tar.languages && tar.languages.length > 0 && <span>· 🗣️ {tar.languages.join(', ')}</span>}
+                </div>
+              )}
             </div>
-            <div className="bg-[#160B24] border border-[#E5B54F]/20 rounded-2xl p-4 space-y-2">
-              <h4 className="font-cinzel text-sm font-bold text-[#E5B54F]">Metodología de Consulta</h4>
-              <p>
-                Sesiones cálidas, directas y confidenciales. No juzgo ni sentencio: entrego las llaves y revelaciones que el universo te envía para tomar decisiones en sintonía con tu propósito álmico.
-              </p>
-            </div>
+            {(profile.sunSign || profile.moonSign || profile.risingSign || profile.rulingArcana || profile.spiritualGift) && (
+              <div className="bg-[#160B24] border border-[#E5B54F]/20 rounded-2xl p-4 space-y-2">
+                <h4 className="font-cinzel text-sm font-bold text-[#E5B54F]">Carta Astral & Esencia</h4>
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  {profile.sunSign && <span className="px-2.5 py-1 rounded-full bg-[#24133A] border border-[#E5B54F]/25">☀️ Sol en {profile.sunSign}</span>}
+                  {profile.moonSign && <span className="px-2.5 py-1 rounded-full bg-[#24133A] border border-[#E5B54F]/25">🌙 Luna en {profile.moonSign}</span>}
+                  {profile.risingSign && <span className="px-2.5 py-1 rounded-full bg-[#24133A] border border-[#E5B54F]/25">⬆️ Ascendente {profile.risingSign}</span>}
+                  {profile.rulingArcana && <span className="px-2.5 py-1 rounded-full bg-[#24133A] border border-[#E5B54F]/25">🎴 {profile.rulingArcana}</span>}
+                  {profile.spiritualGift && <span className="px-2.5 py-1 rounded-full bg-[#24133A] border border-[#E5B54F]/25">✨ {profile.spiritualGift}</span>}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -517,16 +523,28 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
               </div>
             </div>
 
-            <img
-              src={activeHighlightModal.image}
-              alt={activeHighlightModal.title}
-              className="w-full h-full object-cover"
-            />
+            {activeHighlightModal.mediaType === 'video' ? (
+              <video
+                src={activeHighlightModal.mediaUrl}
+                poster={activeHighlightModal.coverUrl}
+                autoPlay
+                loop
+                playsInline
+                controls
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <img
+                src={activeHighlightModal.mediaUrl || activeHighlightModal.coverUrl}
+                alt={activeHighlightModal.title}
+                className="w-full h-full object-cover"
+              />
+            )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/50 pointer-events-none" />
 
             <div className="relative z-20 p-5 space-y-3 text-center">
               <p className="text-sm font-medium text-[#F7E7C1] leading-relaxed">
-                {activeHighlightModal.caption}
+                {activeHighlightModal.title}
               </p>
               {tar && (
                 <button
@@ -552,7 +570,9 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
             <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between">
               <div className="flex items-center gap-2 bg-black/50 backdrop-blur-md px-3 py-1 rounded-full border border-white/10">
                 <img src={profile.avatar} alt={profile.name} className="w-6 h-6 rounded-full object-cover border border-[#E5B54F]" />
-                <span className="text-xs font-bold text-[#F7E7C1]">{profile.handle || '@luna_astral'}</span>
+                <span className="text-xs font-bold text-[#F7E7C1]">
+                  {profile.handle || `@${profile.name.toLowerCase().replace(/\s+/g, '_')}`}
+                </span>
               </div>
               <button
                 onClick={() => setActivePostModal(null)}

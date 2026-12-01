@@ -93,7 +93,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         pricePerMinCoins,
         languages: ['Español'],
         country,
-        docIdentityUrl: docIdentityUrl || (docFileUploaded ? 'documento_identidad_subido.pdf' : 'doc_demo.pdf'),
+        docIdentityUrl: docIdentityUrl || (docFileUploaded ? 'documento_identidad_subido.pdf' : ''),
       } : undefined,
     });
   };

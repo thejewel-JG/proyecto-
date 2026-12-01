@@ -222,42 +222,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
     setTimeout(() => setCopiedShareToast(null), 2500);
   };
 
-  // Featured Tarotistas (Ensure Luna Astral, El Caminante, Madame Sol appear with exact data)
-  const featuredOracles = [
-    {
-      id: 'tar_1',
-      userId: 'usr_tarotista_1',
-      name: 'Luna Astral',
-      specialty: 'Tarot · Astrología',
-      rating: '5.0',
-      reviews: 326,
-      priceEur: 1.50,
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400',
-      online: true,
-    },
-    {
-      id: 'tar_2',
-      userId: 'usr_tarotista_2',
-      name: 'El Caminante',
-      specialty: 'Tarot · Runas',
-      rating: '4.9',
-      reviews: 212,
-      priceEur: 1.20,
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=400',
-      online: true,
-    },
-    {
-      id: 'tar_3',
-      userId: 'usr_tarotista_3',
-      name: 'Madame Sol',
-      specialty: 'Vidente · Numerología',
-      rating: '5.0',
-      reviews: 418,
-      priceEur: 1.80,
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&q=80&w=400',
-      online: true,
-    },
-  ];
+  // Oráculos reales registrados y verificados en base de datos
+  const featuredOracles = tarotistaProfiles.map((t) => ({
+    id: t.id,
+    userId: t.userId,
+    name: t.professionalName,
+    specialty: t.specialties && t.specialties.length > 0 ? t.specialties.slice(0, 2).join(' · ') : 'Tarot · Guía Espiritual',
+    rating: t.totalReviews > 0 ? t.ratingAverage.toFixed(1) : 'Nuevo',
+    reviews: t.totalReviews || 0,
+    priceEur: t.pricePerMinEur || 1.50,
+    avatar: t.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    online: t.availability === 'online',
+  }));
 
   const currentVideo = posts[currentIndex] || null;
 
@@ -335,6 +311,29 @@ export const FeedView: React.FC<FeedViewProps> = ({
       )}
 
       {/* ==================== MODO TIKTOK REELS ("PARA TI · REELS") ==================== */}
+      {activeSubTab === 'reels' && !currentVideo && (
+        <div className="rounded-3xl bg-[#140B22] border border-[#E5B54F]/25 p-8 text-center space-y-3 shadow-xl">
+          <span className="material-symbols-outlined text-4xl text-[#E5B54F]">smart_display</span>
+          <h3 className="font-cinzel text-base font-bold text-[#F7E7C1]">Aún no hay Reels publicados</h3>
+          <p className="text-xs text-[#A09BAE] max-w-xs mx-auto leading-relaxed">
+            Sé la primera persona en subir un Reel o publicación mística a la comunidad de KABALY.
+          </p>
+          <button
+            onClick={() => {
+              if (!currentUser) {
+                onOpenAuthModal?.();
+                return;
+              }
+              onOpenCreatePost?.();
+            }}
+            className="gold-gradient-btn px-5 py-2.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-sm">add_circle</span>
+            <span>Publicar primer Reel</span>
+          </button>
+        </div>
+      )}
+
       {activeSubTab === 'reels' && currentVideo && (
         <div className="relative w-full aspect-[9/16] max-h-[78vh] rounded-3xl overflow-hidden bg-[#08040F] border border-[#E5B54F]/35 shadow-[0_15px_50px_rgba(0,0,0,0.9)] select-none">
           {/* Media Content with Double-Tap Like */}
@@ -492,7 +491,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
               <div className="w-10 h-10 rounded-full bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center text-white hover:text-[#E5B54F] transition-transform group-active:scale-110">
                 <span className="material-symbols-outlined text-xl">reply</span>
               </div>
-              <span className="text-[10px] font-semibold text-white/90">{currentVideo.sharesCount || 24}</span>
+              <span className="text-[10px] font-semibold text-white/90">{currentVideo.sharesCount || 0}</span>
             </button>
 
             {/* 6. Spinning TikTok Audio Vinyl Disc */}
@@ -611,7 +610,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
           </button>
         </div>
 
-        {/* Horizontal Carousel of Tarotista Cards */}
+        {/* Horizontal Carousel of Real Registered Tarotista Cards */}
+        {featuredOracles.length === 0 ? (
+          <div className="rounded-2xl bg-[#160B24] border border-[#E5B54F]/20 p-5 text-center space-y-2">
+            <span className="material-symbols-outlined text-2xl text-[#E5B54F]">auto_awesome</span>
+            <p className="text-xs font-semibold text-[#F7E7C1]">
+              Aún no hay oráculos verificados publicados
+            </p>
+            <p className="text-[11px] text-[#A09BAE] max-w-sm mx-auto">
+              Cuando los profesionales se registren y verifiquen su perfil en KABALY aparecerán aquí automáticamente.
+            </p>
+          </div>
+        ) : (
         <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
           {featuredOracles.map((tar) => (
             <div
@@ -637,10 +647,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 </button>
 
                 {/* Online Indicator Badge */}
-                <span className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm border border-emerald-500/40 text-emerald-400 text-[9px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  <span>En línea</span>
-                </span>
+                {tar.online && (
+                  <span className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm border border-emerald-500/40 text-emerald-400 text-[9px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>En línea</span>
+                  </span>
+                )}
               </div>
 
               {/* Tarotista Info */}
@@ -648,7 +660,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 <div className="flex items-center gap-1 text-[11px] text-[#E5B54F] font-semibold">
                   <span>★</span>
                   <span className="text-[#F7E7C1] font-bold">{tar.rating}</span>
-                  <span className="text-[#A09BAE] text-[10px]">({tar.reviews})</span>
+                  {tar.reviews > 0 && (
+                    <span className="text-[#A09BAE] text-[10px]">({tar.reviews})</span>
+                  )}
                 </div>
                 <h4 className="font-cinzel text-xs font-bold text-[#F7E7C1] truncate">
                   {tar.name}
@@ -671,6 +685,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
             </div>
           ))}
         </div>
+        )}
       </div>
 
       {/* 4. SECTION: MYSTIC QUICK ACTIONS (Grid 4) */}
@@ -761,7 +776,30 @@ export const FeedView: React.FC<FeedViewProps> = ({
             </button>
           </div>
 
-          {posts.map((post, idx) => (
+          {posts.length === 0 ? (
+            <div className="rounded-3xl bg-[#140B22] border border-[#E5B54F]/20 p-8 text-center space-y-3 shadow-xl">
+              <span className="material-symbols-outlined text-4xl text-[#E5B54F]">auto_awesome</span>
+              <h4 className="font-cinzel text-sm font-bold text-[#F7E7C1]">
+                La comunidad está lista para tu primera publicación
+              </h4>
+              <p className="text-xs text-[#A09BAE] max-w-xs mx-auto leading-relaxed">
+                Comparte una tirada, un ritual o un vídeo breve y inaugura el feed de KABALY.
+              </p>
+              <button
+                onClick={() => {
+                  if (!currentUser) {
+                    onOpenAuthModal?.();
+                    return;
+                  }
+                  onOpenCreatePost?.();
+                }}
+                className="gold-gradient-btn px-5 py-2.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-sm">add_circle</span>
+                <span>Crear primera publicación</span>
+              </button>
+            </div>
+          ) : posts.map((post, idx) => (
             <div
               key={post.id}
               className="rounded-3xl overflow-hidden bg-[#140B22] border border-[#E5B54F]/20 shadow-xl space-y-3 p-4"
@@ -1013,7 +1051,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
               La afinidad astrológica se activa automáticamente con los perfiles de oráculos y buscadores según sus signos solares y ascendentes.
             </p>
             <div className="p-3 bg-[#160B24] rounded-2xl border border-[#E5B54F]/25 text-xs text-[#E5B54F] font-semibold">
-              ✦ Tu afinidad cósmica con Luna Astral es del 96% (Fuego + Aire).
+              {currentUser?.sunSign
+                ? `✦ Tu signo solar (${currentUser.sunSign}) está listo para calcular sinastría con los oráculos registrados.`
+                : '✦ Añade tu signo solar en tu perfil para activar la sinastría cósmica personalizada.'}
             </div>
             <button
               onClick={() => setActiveModal(null)}

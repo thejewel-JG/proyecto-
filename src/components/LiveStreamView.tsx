@@ -20,7 +20,7 @@ const AURA_FILTERS: { id: string; label: string; css: string }[] = [
 ];
 
 interface LiveStreamViewProps {
-  stream: LiveStream;
+  stream: LiveStream | null | undefined;
   liveStreams?: LiveStream[];
   currentUser: User;
   tarotistaProfiles: TarotistaProfile[];
@@ -56,7 +56,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   onStreamStarted,
   onStreamEnded,
 }) => {
-  const [activeStream, setActiveStream] = useState<LiveStream>(stream);
+  const [activeStream, setActiveStream] = useState<LiveStream | null>(stream || null);
   const [allStreams, setAllStreams] = useState<LiveStream[]>(liveStreams.length > 0 ? liveStreams : stream ? [stream] : []);
   const [showGiftDrawer, setShowGiftDrawer] = useState(false);
   const [confirmingGift, setConfirmingGift] = useState<Gift | null>(null);
@@ -65,7 +65,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const [processedEvents] = useState<Set<string>>(() => new Set());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isFollowingHost, setIsFollowingHost] = useState(false);
-  const [liveFlamesCount, setLiveFlamesCount] = useState(128);
+  const [liveFlamesCount, setLiveFlamesCount] = useState(0);
   const [flameBurst, setFlameBurst] = useState(false);
 
   // TikTok LIVE Studio & Broadcaster States
@@ -94,16 +94,14 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (stream && !isBroadcasting) {
-      setActiveStream(stream);
+    if (!isBroadcasting) {
+      setActiveStream(stream || null);
     }
   }, [stream, isBroadcasting]);
 
   useEffect(() => {
-    if (liveStreams.length > 0) {
-      setAllStreams(liveStreams);
-    }
-  }, [liveStreams]);
+    setAllStreams(liveStreams.length > 0 ? liveStreams : stream ? [stream] : []);
+  }, [liveStreams, stream]);
 
   useEffect(() => {
     if (autoOpenGoLive) {
@@ -112,28 +110,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     }
   }, [autoOpenGoLive]);
 
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
-    {
-      id: 'msg_1',
-      channelId: stream.id,
-      senderId: 'usr_2',
-      senderName: 'Ariel Star',
-      senderAvatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=200',
-      senderRole: 'cliente',
-      text: '¡La resonancia de esta lectura de cartas es increíble! Gracias Luna ✨',
-      timestamp: '22:14',
-    },
-    {
-      id: 'msg_2',
-      channelId: stream.id,
-      senderId: 'usr_3',
-      senderName: 'Sophia V.',
-      senderAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=200',
-      senderRole: 'cliente',
-      text: '¿Podrías sacar una carta para orientación de trabajo?',
-      timestamp: '22:15',
-    }
-  ]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [activeGiftAnim, setActiveGiftAnim] = useState<GiftEvent | null>(null);
 
@@ -445,9 +422,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     onStreamEnded?.(currentStream.id);
     const remaining = allStreams.filter((s) => s.id !== currentStream.id);
     setAllStreams(remaining);
-    if (remaining.length > 0) {
-      setActiveStream(remaining[0]);
-    }
+    setActiveStream(remaining.length > 0 ? remaining[0] : null);
   };
 
   const handleToggleMic = () => {
@@ -530,7 +505,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
                 ...prev,
                 {
                   id: `gift_${key}`,
-                  channelId: stream.id,
+                  channelId: currentStream.id,
                   senderId: evt.senderId || 'anon',
                   senderName: evt.senderName,
                   senderAvatar: evt.senderAvatar,
@@ -548,7 +523,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
             if (eventAgeSec < 15) {
               setActiveGiftAnim({
                 id: evt.id,
-                streamId: stream.id,
+                streamId: currentStream.id,
                 senderId: evt.senderId,
                 senderName: evt.senderName,
                 senderAvatar: evt.senderAvatar,
@@ -576,23 +551,216 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       mounted = false;
       clearInterval(interval);
     };
-  }, [stream.id, processedEvents, prefersReducedMotion]);
+  }, [currentStream?.id, processedEvents, prefersReducedMotion]);
+
+  const activeAuraCss = AURA_FILTERS.find((a) => a.id === auraFilter)?.css || '';
+
+  const goLiveStudioModal = showGoLiveModal ? (
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in">
+      <div className="bg-[#140B22] border-2 border-[#E5B54F] rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-[0_15px_55px_rgba(0,0,0,0.9)] space-y-4">
+        <div className="flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-red-600 animate-ping" />
+            <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#F7E7C1]">
+              Estudio de Directo KABALY LIVE
+            </h3>
+          </div>
+          <button
+            onClick={() => {
+              setShowGoLiveModal(false);
+              if (!isBroadcasting && localStreamRef.current) {
+                localStreamRef.current.getTracks().forEach((t) => t.stop());
+              }
+            }}
+            className="w-8 h-8 rounded-full bg-white/5 text-[#A09BAE] hover:text-white flex items-center justify-center"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Vista Previa de Cámara WebRTC o Altar Místico */}
+        <div className="relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-black border border-[#E5B54F]/35">
+          {useCameraMode && mediaStream ? (
+            <video
+              ref={attachPreviewVideoRef}
+              autoPlay
+              muted
+              playsInline
+              style={{ filter: activeAuraCss }}
+              className="w-full h-full object-cover scale-x-[-1]"
+            />
+          ) : (
+            <video
+              src="https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4"
+              autoPlay
+              loop
+              muted
+              playsInline
+              style={{ filter: activeAuraCss }}
+              className="w-full h-full object-cover"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30 pointer-events-none" />
+
+          <div className="absolute top-2.5 left-2.5 bg-red-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+            <span>VISTA PREVIA LIVE</span>
+          </div>
+
+          {/* Selector Cámara WebRTC vs Altar Místico */}
+          <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!useCameraMode) startCameraPreview();
+                else setUseCameraMode(false);
+              }}
+              className="bg-black/70 backdrop-blur-md border border-[#E5B54F]/40 text-[#F7E7C1] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 hover:border-[#E5B54F]"
+            >
+              <span className="material-symbols-outlined text-sm text-[#E5B54F]">
+                {useCameraMode ? 'videocam' : 'auto_awesome'}
+              </span>
+              <span>{useCameraMode ? 'Cámara Web Activa' : 'Modo Altar Místico'}</span>
+            </button>
+
+            <div className="flex items-center gap-1">
+              {AURA_FILTERS.map((af) => (
+                <button
+                  key={af.id}
+                  type="button"
+                  onClick={() => setAuraFilter(af.id)}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all ${
+                    auraFilter === af.id
+                      ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
+                      : 'bg-black/60 text-[#D8CEF0] border-white/15'
+                  }`}
+                >
+                  {af.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {cameraError && (
+          <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-[11px] flex items-center justify-between gap-2">
+            <span>{cameraError}</span>
+            <button
+              type="button"
+              onClick={() => startCameraPreview()}
+              className="px-2.5 py-1 rounded-lg bg-[#E5B54F] text-[#0B0911] font-bold shrink-0"
+            >
+              Reintentar Cámara
+            </button>
+          </div>
+        )}
+
+        {/* Selector de Dispositivo de Cámara si hay varias cámaras en el PC/Móvil */}
+        {videoDevices.length > 1 && (
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
+              Seleccionar Cámara ({videoDevices.length} detectadas)
+            </label>
+            <select
+              value={selectedDeviceId}
+              onChange={(e) => handleSwitchCameraDevice(e.target.value)}
+              className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none focus:border-[#E5B54F]"
+            >
+              {videoDevices.map((dev, i) => (
+                <option key={dev.deviceId || i} value={dev.deviceId}>
+                  📷 {dev.label || `Cámara ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <form onSubmit={handleStartLiveBroadcast} className="space-y-3">
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
+              Título de tu Directo
+            </label>
+            <input
+              type="text"
+              required
+              value={liveTitle}
+              onChange={(e) => setLiveTitle(e.target.value)}
+              placeholder="Ej. Lectura de Tarot en Vivo & Preguntas Gratis ✨"
+              className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#F7E7C1] outline-none focus:border-[#E5B54F]"
+            />
+          </div>
+
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
+              Categoría Espiritual
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {['Tarot', 'Astrología', 'Rituales', 'Runas', 'Numerología', 'Videncia'].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setLiveCategory(cat)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold border transition-all ${
+                    liveCategory === cat
+                      ? 'bg-[#231338] border-[#E5B54F] text-[#E5B54F] font-bold'
+                      : 'bg-[#0B0911] border-white/10 text-[#A09BAE] hover:text-white'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGoLiveModal(false)}
+              className="px-4 py-3 rounded-full border border-white/15 text-xs font-bold text-[#A09BAE] hover:text-white"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={isStartingBroadcast}
+              className="flex-1 gold-gradient-btn py-3 rounded-full text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-ping" />
+              <span>{isStartingBroadcast ? 'Iniciando Sala LIVE...' : '🔴 Emitir en Directo Ahora'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null;
 
   if (!currentStream) {
     return (
-      <div className="relative w-full h-[calc(100vh-110px)] max-w-md mx-auto bg-[#0B0911] overflow-hidden rounded-2xl border border-[#D4AF37]/30 shadow-2xl flex items-center justify-center p-6 text-center">
-        <div className="flex flex-col items-center gap-3">
-          <span className="material-symbols-outlined text-4xl text-[#D4AF37]">videocam_off</span>
-          <p className="text-xs text-[#F7E7C1] font-playfair">No hay transmisiones en vivo activas</p>
-          <button
-            onClick={handleOpenGoLiveStudio}
-            className="gold-gradient-btn px-5 py-2.5 rounded-full text-xs font-bold flex items-center gap-1.5 mt-2"
-          >
-            <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-            <span>Emitir en Directo Ahora</span>
-          </button>
+      <>
+        <div className="relative w-full h-[calc(100vh-110px)] max-w-md mx-auto bg-[#0B0911] overflow-hidden rounded-2xl border border-[#D4AF37]/30 shadow-2xl flex items-center justify-center p-6 text-center">
+          <div className="flex flex-col items-center gap-3">
+            <span className="material-symbols-outlined text-4xl text-[#D4AF37]">videocam_off</span>
+            <p className="text-sm text-[#F7E7C1] font-cinzel font-bold">No hay directos activos en este momento</p>
+            <p className="text-xs text-[#A09BAE] max-w-xs">
+              Sé la primera persona en iniciar una transmisión en directo con tu cámara en KABALY LIVE.
+            </p>
+            <button
+              onClick={() => {
+                if (!currentUser || currentUser.id === 'anon') {
+                  onOpenAuthModal?.();
+                  return;
+                }
+                handleOpenGoLiveStudio();
+              }}
+              className="gold-gradient-btn px-5 py-2.5 rounded-full text-xs font-bold flex items-center gap-1.5 mt-2"
+            >
+              <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+              <span>Emitir en Directo Ahora</span>
+            </button>
+          </div>
         </div>
-      </div>
+        {goLiveStudioModal}
+      </>
     );
   }
 
@@ -654,7 +822,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     const idempotencyKey = `gift_send_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
     try {
-      const res = await fetch(`/api/streams/${encodeURIComponent(stream.id)}/gift`, {
+      const res = await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/gift`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -671,7 +839,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
         throw new Error(data.error || 'Error al procesar el envío del regalo.');
       }
 
-      onSendGift(stream.id, confirmingGift.id);
+      onSendGift(currentStream.id, confirmingGift.id);
       setShowGiftDrawer(false);
       setConfirmingGift(null);
 
@@ -685,7 +853,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
       const giftEvt: GiftEvent = {
         id: `evt_${Date.now()}`,
-        streamId: stream.id,
+        streamId: currentStream.id,
         senderId: currentUser.id,
         senderName: currentUser.name,
         senderAvatar: currentUser.avatar,
@@ -704,7 +872,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
         ...prev,
         {
           id: `msg_gift_${data.transactionId || Date.now()}`,
-          channelId: stream.id,
+          channelId: currentStream.id,
           senderId: currentUser.id,
           senderName: currentUser.name,
           senderAvatar: currentUser.avatar,
@@ -730,7 +898,6 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     isBroadcasting ||
     currentStream.tarotistaId === currentUser.id ||
     (currentUser.role === 'tarotista' && profile?.userId === currentUser.id);
-  const activeAuraCss = AURA_FILTERS.find((a) => a.id === auraFilter)?.css || '';
 
   return (
     <div className="w-full max-w-md mx-auto space-y-2.5 pb-6">
@@ -883,7 +1050,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
             <span className="font-playfair text-sm font-bold uppercase tracking-wider">Consulta Privada 1:1 en Curso</span>
           </div>
           <p className="text-xs text-[#F7E7C1]">
-            {currentStream.pauseMessage || 'Luna está realizando una lectura de alma en privado.'}
+            {currentStream.pauseMessage || `${currentStream.tarotistaName} está realizando una consulta privada 1:1 en curso.`}
           </p>
           <div className="mt-2 text-[10px] text-[#A7A7A7]">
             El chat en vivo sigue abierto. Apúntate a la cola para tu turno.
@@ -988,7 +1155,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
               </div>
             </div>
             <button
-              onClick={() => onJoinQueue(stream.id, 10, 'chat')}
+              onClick={() => onJoinQueue(currentStream.id, 10, 'chat')}
               className="text-[10px] text-red-400 font-bold hover:underline"
             >
               Salir de cola
@@ -1193,7 +1360,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
                 ¿Confirmar envío de {confirmingGift.name}?
               </h3>
               <p className="text-xs text-[#A7A7A7] mt-1">
-                Destinatario: <strong className="text-[#D4AF37]">{stream.tarotistaName}</strong>
+                Destinatario: <strong className="text-[#D4AF37]">{currentStream.tarotistaName}</strong>
               </p>
             </div>
 
@@ -1240,184 +1407,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       </div>
 
       {/* Modal de Configuración "Emitir en Directo LIVE" (Estilo TikTok LIVE Studio) */}
-      {showGoLiveModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#140B22] border-2 border-[#E5B54F] rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-[0_15px_55px_rgba(0,0,0,0.9)] space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-red-600 animate-ping" />
-                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#F7E7C1]">
-                  Estudio de Directo KABALY LIVE
-                </h3>
-              </div>
-              <button
-                onClick={() => {
-                  setShowGoLiveModal(false);
-                  if (!isBroadcasting && localStreamRef.current) {
-                    localStreamRef.current.getTracks().forEach((t) => t.stop());
-                  }
-                }}
-                className="w-8 h-8 rounded-full bg-white/5 text-[#A09BAE] hover:text-white flex items-center justify-center"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Vista Previa de Cámara WebRTC o Altar Místico */}
-            <div className="relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-black border border-[#E5B54F]/35">
-              {useCameraMode && mediaStream ? (
-                <video
-                  ref={attachPreviewVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  style={{ filter: activeAuraCss }}
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
-              ) : (
-                <video
-                  src="https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4"
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  style={{ filter: activeAuraCss }}
-                  className="w-full h-full object-cover"
-                />
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30 pointer-events-none" />
-
-              <div className="absolute top-2.5 left-2.5 bg-red-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span>VISTA PREVIA LIVE</span>
-              </div>
-
-              {/* Selector Cámara WebRTC vs Altar Místico */}
-              <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!useCameraMode) startCameraPreview();
-                    else setUseCameraMode(false);
-                  }}
-                  className="bg-black/70 backdrop-blur-md border border-[#E5B54F]/40 text-[#F7E7C1] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 hover:border-[#E5B54F]"
-                >
-                  <span className="material-symbols-outlined text-sm text-[#E5B54F]">
-                    {useCameraMode ? 'videocam' : 'auto_awesome'}
-                  </span>
-                  <span>{useCameraMode ? 'Cámara Web Activa' : 'Modo Altar Místico'}</span>
-                </button>
-
-                <div className="flex items-center gap-1">
-                  {AURA_FILTERS.map((af) => (
-                    <button
-                      key={af.id}
-                      type="button"
-                      onClick={() => setAuraFilter(af.id)}
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all ${
-                        auraFilter === af.id
-                          ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
-                          : 'bg-black/60 text-[#D8CEF0] border-white/15'
-                      }`}
-                    >
-                      {af.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {cameraError && (
-              <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-[11px] flex items-center justify-between gap-2">
-                <span>{cameraError}</span>
-                <button
-                  type="button"
-                  onClick={() => startCameraPreview()}
-                  className="px-2.5 py-1 rounded-lg bg-[#E5B54F] text-[#0B0911] font-bold shrink-0"
-                >
-                  Reintentar Cámara
-                </button>
-              </div>
-            )}
-
-            {/* Selector de Dispositivo de Cámara si hay varias cámaras en el PC/Móvil */}
-            {videoDevices.length > 1 && (
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
-                  Seleccionar Cámara ({videoDevices.length} detectadas)
-                </label>
-                <select
-                  value={selectedDeviceId}
-                  onChange={(e) => handleSwitchCameraDevice(e.target.value)}
-                  className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none focus:border-[#E5B54F]"
-                >
-                  {videoDevices.map((dev, i) => (
-                    <option key={dev.deviceId || i} value={dev.deviceId}>
-                      📷 {dev.label || `Cámara ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <form onSubmit={handleStartLiveBroadcast} className="space-y-3">
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
-                  Título de tu Directo
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={liveTitle}
-                  onChange={(e) => setLiveTitle(e.target.value)}
-                  placeholder="Ej. Lectura de Tarot en Vivo & Preguntas Gratis ✨"
-                  className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#F7E7C1] outline-none focus:border-[#E5B54F]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#E5B54F] font-bold block mb-1">
-                  Categoría Espiritual
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {['Tarot', 'Astrología', 'Rituales', 'Runas', 'Numerología', 'Videncia'].map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setLiveCategory(cat)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-all ${
-                        liveCategory === cat
-                          ? 'bg-[#231338] border-[#E5B54F] text-[#E5B54F] font-bold'
-                          : 'bg-[#0B0911] border-white/10 text-[#A09BAE] hover:text-white'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowGoLiveModal(false)}
-                  className="px-4 py-3 rounded-full border border-white/15 text-xs font-bold text-[#A09BAE] hover:text-white"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isStartingBroadcast}
-                  className="flex-1 gold-gradient-btn py-3 rounded-full text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl"
-                >
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-ping" />
-                  <span>{isStartingBroadcast ? 'Iniciando Sala LIVE...' : '🔴 Emitir en Directo Ahora'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {goLiveStudioModal}
     </div>
   );
 };
