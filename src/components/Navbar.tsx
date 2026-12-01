@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Category, User } from '../types';
+import { isNativePlatform } from '../utils/nativeBridge';
 
 interface NavbarProps {
   activeCategory: Category;
@@ -18,6 +19,7 @@ interface NavbarProps {
   unreadNotificationsCount?: number;
   themeMode?: 'night' | 'day';
   onToggleTheme?: () => void;
+  onDownloadApp?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -35,8 +37,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenNotifications,
   unreadMessagesCount = 0,
   unreadNotificationsCount = 0,
-  themeMode = 'night',
+  themeMode = 'day',
   onToggleTheme,
+  onDownloadApp,
 }) => {
   const [showDrawerMenu, setShowDrawerMenu] = useState(false);
 
@@ -81,8 +84,20 @@ export const Navbar: React.FC<NavbarProps> = ({
             </h1>
           </div>
 
-          {/* Right: Theme Day/Night + Search + Activity Bell + DM Paper Plane + User Avatar */}
+          {/* Right: Download App + Theme Day/Night + Search + Activity Bell + DM Paper Plane + User Avatar */}
           <div className="flex items-center gap-1 sm:gap-2">
+            {/* Download App Pill (Web only) */}
+            {!isNativePlatform() && onDownloadApp && (
+              <button
+                onClick={onDownloadApp}
+                className="px-2.5 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#F7E7C1] text-[#0B0911] text-[11px] font-extrabold flex items-center gap-1 shadow-md hover:brightness-105 transition-all shrink-0"
+                title="Descargar App KABALY"
+              >
+                <span className="material-symbols-outlined text-sm">download</span>
+                <span className="hidden xs:inline sm:inline">Descargar App</span>
+              </button>
+            )}
+
             {/* Day / Night Mode Button */}
             {onToggleTheme && (
               <button

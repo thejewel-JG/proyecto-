@@ -375,7 +375,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
       )}
 
       {/* Balance Card */}
-      <div className="bg-gradient-to-tr from-[#2E1B47] via-[#5A2D82] to-[#1A1026] border border-[#D4AF37]/50 rounded-3xl p-6 gold-glow shadow-2xl relative overflow-hidden mb-8">
+      <div className="wallet-hero-card bg-gradient-to-tr from-[#2E1B47] via-[#5A2D82] to-[#1A1026] border border-[#D4AF37]/50 rounded-3xl p-6 gold-glow shadow-2xl relative overflow-hidden mb-8">
         <div className="absolute top-0 right-0 p-6 opacity-10 pointer-events-none">
           <span className="material-symbols-outlined text-9xl text-[#D4AF37]">stars</span>
         </div>

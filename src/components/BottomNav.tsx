@@ -23,7 +23,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onSelectTab,
   hasActiveLiveStream = true,
-  unreadMessagesCount = 0,
   onOpenCreatePost,
   currentUserAvatar,
 }) => {
@@ -98,28 +97,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <span className="text-[10px] font-semibold tracking-tight">Directos</span>
       </button>
 
-      {/* 5. Bandeja de Mensajes (Instagram DM / TikTok Inbox) */}
-      <button
-        onClick={() => onSelectTab('messages')}
-        className={`flex flex-col items-center justify-center gap-0.5 py-1 px-2 transition-all relative ${
-          activeTab === 'messages'
-            ? 'text-[#E5B54F] scale-105'
-            : 'text-[#F7E7C1]/55 hover:text-[#F7E7C1]'
-        }`}
-        title="Mensajes Directos"
-      >
-        <div className="relative">
-          <TwinMoonsIcon className="w-5 h-5" filled={activeTab === 'messages'} />
-          {unreadMessagesCount > 0 && (
-            <span className="absolute -top-1.5 -right-2 bg-[#E5B54F] text-[#0B0911] text-[9px] font-extrabold px-1 rounded-full min-w-[15px] h-[15px] flex items-center justify-center shadow-[0_0_8px_#E5B54F]">
-              {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
-            </span>
-          )}
-        </div>
-        <span className="text-[10px] font-semibold tracking-tight">Mensajes</span>
-      </button>
-
-      {/* 6. Perfil (Instagram / TikTok Profile Avatar Ring) */}
+      {/* 5. Perfil (Instagram / TikTok Profile Avatar Ring) */}
       <button
         onClick={() => onSelectTab('profile')}
         className={`flex flex-col items-center justify-center gap-0.5 py-1 px-2 transition-all relative ${

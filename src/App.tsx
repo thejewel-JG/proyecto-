@@ -165,6 +165,7 @@ export const App: React.FC = () => {
   const [dailyCardRevealed, setDailyCardRevealed] = useState<boolean>(false);
   const [realtimeToast, setRealtimeToast] = useState<{ title: string; body: string } | null>(null);
   const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<any>(null);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [cookieAccepted, setCookieAccepted] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('kabaly_cookies_accepted') === '1';
@@ -713,6 +714,14 @@ export const App: React.FC = () => {
           unreadNotificationsCount={unreadNotificationsCount}
           themeMode={themeMode}
           onToggleTheme={handleToggleTheme}
+          onDownloadApp={() => {
+            if (deferredPwaPrompt) {
+              deferredPwaPrompt.prompt();
+              deferredPwaPrompt.userChoice?.catch(() => {});
+            } else {
+              setShowDownloadModal(true);
+            }
+          }}
         />
       )}
 
@@ -1405,6 +1414,36 @@ export const App: React.FC = () => {
         initialTab={legalModal.tab}
         onClose={() => setLegalModal({ ...legalModal, isOpen: false })}
       />
+
+      {/* Modal Descargar App KABALY */}
+      {showDownloadModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="mystic-card rounded-3xl p-6 max-w-sm w-full border border-[#E5B54F]/40 text-center space-y-4 shadow-2xl">
+            <img
+              src="/icon-192.png"
+              alt="KABALY App"
+              className="w-20 h-20 rounded-2xl mx-auto shadow-lg border border-[#E5B54F]/50"
+            />
+            <div>
+              <h3 className="font-cinzel text-lg font-bold text-[#F7E7C1]">Descargar App KABALY</h3>
+              <p className="text-xs text-[#A09BAE] mt-1">
+                Lleva KABALY en tu iPhone, iPad, Android u ordenador con sincronización automática.
+              </p>
+            </div>
+            <div className="text-left space-y-2.5 text-xs bg-[#160B24] p-3.5 rounded-2xl border border-white/10">
+              <p><strong className="text-[#E5B54F]">📱 iPhone y iPad (Safari):</strong> Pulsa el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba) y elige <strong>"Añadir a pantalla de inicio"</strong>.</p>
+              <p><strong className="text-[#E5B54F]">🤖 Android / Chrome / Edge:</strong> Pulsa el menú <strong>⋮</strong> del navegador y selecciona <strong>"Instalar aplicación"</strong>.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDownloadModal(false)}
+              className="gold-gradient-btn w-full py-2.5 rounded-full text-xs font-bold"
+            >
+              Entendido ✦
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

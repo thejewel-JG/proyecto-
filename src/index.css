@@ -145,15 +145,34 @@ html.theme-day .bg-\[\#08040F\] {
 
 html.theme-day .bg-\[\#0E071A\],
 html.theme-day .bg-\[\#120B1D\],
+html.theme-day .bg-\[\#120A20\]\/60,
 html.theme-day .bg-\[\#120A20\]\/95,
+html.theme-day .bg-\[\#120D1D\],
+html.theme-day .bg-\[\#120D1D\]\/40,
+html.theme-day .bg-\[\#120D1D\]\/50,
+html.theme-day .bg-\[\#120D1D\]\/80,
 html.theme-day .bg-\[\#120D1D\]\/90,
 html.theme-day .bg-\[\#140B22\],
+html.theme-day .bg-\[\#140B22\]\/70,
+html.theme-day .bg-\[\#140B22\]\/80,
 html.theme-day .bg-\[\#140B22\]\/95,
 html.theme-day .bg-\[\#160B24\],
+html.theme-day .bg-\[\#160B24\]\/85,
+html.theme-day .bg-\[\#160B24\]\/90,
 html.theme-day .bg-\[\#180E28\],
+html.theme-day .bg-\[\#1A0E2E\],
+html.theme-day .bg-\[\#1A0F2B\]\/80,
 html.theme-day .bg-\[\#1A1026\],
+html.theme-day .bg-\[\#1A1026\]\/40,
+html.theme-day .bg-\[\#1A1026\]\/80,
+html.theme-day .bg-\[\#1A1026\]\/90,
+html.theme-day .bg-\[\#0B0911\]\/50,
+html.theme-day .bg-\[\#0B0911\]\/60,
+html.theme-day .bg-\[\#0B0911\]\/90,
+html.theme-day .bg-\[\#0B0911\]\/95,
 html.theme-day .mystic-card,
-html.theme-day .glass-card {
+html.theme-day .glass-card,
+html.theme-day .glass-card-interactive {
   background-color: #FFFDF8 !important;
   background-image: none !important;
   color: #1E1132 !important;
@@ -163,25 +182,29 @@ html.theme-day .glass-card {
 
 html.theme-day header,
 html.theme-day nav {
-  background-color: rgba(250, 246, 238, 0.94) !important;
-  border-color: rgba(196, 144, 30, 0.28) !important;
+  background-color: rgba(250, 246, 238, 0.96) !important;
+  border-color: rgba(196, 144, 30, 0.32) !important;
 }
 
 html.theme-day .bg-\[\#1C102E\],
 html.theme-day .bg-\[\#1D1033\],
+html.theme-day .bg-\[\#1F1030\],
 html.theme-day .bg-\[\#1F1135\],
 html.theme-day .bg-\[\#231338\],
 html.theme-day .bg-\[\#24133A\],
 html.theme-day .bg-\[\#24133A\]\/80,
 html.theme-day .bg-\[\#2E1B47\],
+html.theme-day .bg-\[\#2E1B47\]\/40,
+html.theme-day .bg-\[\#2E1B47\]\/50,
 html.theme-day .mystic-input {
   background-color: #F3ECE0 !important;
   color: #1E1132 !important;
-  border-color: rgba(196, 144, 30, 0.35) !important;
+  border-color: rgba(196, 144, 30, 0.4) !important;
 }
 
 html.theme-day .text-\[\#F7E7C1\],
 html.theme-day .text-\[\#D8CEF0\],
+html.theme-day .text-\[\#D8CEF0\]\/80,
 html.theme-day .text-\[\#D8CEF0\]\/85,
 html.theme-day .text-\[\#D8CEF0\]\/90,
 html.theme-day .text-\[\#E2D9F3\] {
@@ -190,13 +213,33 @@ html.theme-day .text-\[\#E2D9F3\] {
 
 html.theme-day .text-\[\#A09BAE\],
 html.theme-day .text-\[\#A7A7A7\],
-html.theme-day .text-\[\#F7E7C1\]\/55 {
-  color: #5C4B73 !important;
+html.theme-day .text-\[\#F7E7C1\]\/55,
+html.theme-day .text-\[\#F7E7C1\]\/80,
+html.theme-day .text-\[\#F7E7C1\]\/85,
+html.theme-day .text-\[\#F7E7C1\]\/90 {
+  color: #4B3C63 !important;
 }
 
 html.theme-day .text-\[\#E5B54F\],
 html.theme-day .text-\[\#D4AF37\] {
-  color: #B47D12 !important;
+  color: #9E6B08 !important;
+}
+
+/* Mantener contraste alto en tarjetas con fondo púrpura intenso (como saldo del monedero) */
+html.theme-day .wallet-hero-card {
+  background: linear-gradient(135deg, #2E1B47 0%, #1F1033 100%) !important;
+  color: #FFFDF8 !important;
+}
+html.theme-day .wallet-hero-card .text-\[\#F7E7C1\],
+html.theme-day .wallet-hero-card .text-\[\#A7A7A7\] {
+  color: #F7E7C1 !important;
+}
+html.theme-day .wallet-hero-card .text-\[\#D4AF37\],
+html.theme-day .wallet-hero-card .text-\[\#E5B54F\] {
+  color: #FFD670 !important;
+}
+html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/60 {
+  background-color: rgba(11, 9, 17, 0.45) !important;
 }
 
 .safe-area-pt {
