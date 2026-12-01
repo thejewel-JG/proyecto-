@@ -26,6 +26,7 @@ import {
   createPasswordReset,
   confirmPasswordReset,
   deleteUserAccount,
+  mapRowToUserSessionData,
   SESSION_COOKIE_NAME,
 } from './src/auth/authService';
 import {
@@ -809,29 +810,7 @@ export async function createServerApp() {
 
       res.json({
         success: true,
-        user: {
-          id: updated.id,
-          name: updated.name,
-          email: updated.email,
-          role: updated.role,
-          avatar: updated.avatar,
-          coverImage: updated.cover_image,
-          handle: updated.handle,
-          bio: updated.bio,
-          sunSign: updated.sun_sign || undefined,
-          moonSign: updated.moon_sign || undefined,
-          risingSign: updated.rising_sign || undefined,
-          rulingArcana: updated.ruling_arcana || undefined,
-          spiritualGift: updated.spiritual_gift || undefined,
-          isPrivate: !!updated.is_private,
-          coinsBalance: updated.coins_balance,
-          isAgeVerified: !!updated.is_age_verified,
-          spendingLimitDaily: updated.spending_limit_daily,
-          spendingLimitWeekly: updated.spending_limit_weekly,
-          spentToday: updated.spent_today,
-          spentThisWeek: updated.spent_this_week,
-          createdAt: updated.created_at,
-        }
+        user: mapRowToUserSessionData(updated),
       });
     } catch (err: any) {
       res.status(500).json({ error: 'Error al actualizar el perfil.' });

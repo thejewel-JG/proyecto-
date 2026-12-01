@@ -1092,6 +1092,24 @@ async function runMigrations(db) {
     `, ["011_enterprise_auth_oauth_workspace", (/* @__PURE__ */ new Date()).toISOString()]);
     console.log("[Database] Migraci\xF3n 011_enterprise_auth_oauth_workspace completada.");
   }
+  if (!isTestEnv && !appliedSet.has("012_purge_leftover_test_users")) {
+    console.log("[Database] Aplicando migraci\xF3n 012_purge_leftover_test_users...");
+    const testCondition = `id LIKE 'test_%' OR LOWER(email) LIKE '%.test' OR LOWER(email) LIKE '%.local' OR LOWER(email) LIKE '%@example.com' OR LOWER(email) LIKE '%_phase4@kabaly.com' OR LOWER(email) LIKE '%enterprise@kabaly.app'`;
+    const safeDel = async (sql) => {
+      try {
+        await db.run(sql);
+      } catch {
+      }
+    };
+    await safeDel(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM user_workspace_items WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM tarotista_profiles WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM users WHERE ${testCondition}`);
+    await db.run(`
+      INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+    `, ["012_purge_leftover_test_users", (/* @__PURE__ */ new Date()).toISOString()]);
+    console.log("[Database] Migraci\xF3n 012_purge_leftover_test_users completada.");
+  }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError;
 var init_database = __esm({
@@ -7437,29 +7455,7 @@ async function createServerApp() {
       const updated = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
       res.json({
         success: true,
-        user: {
-          id: updated.id,
-          name: updated.name,
-          email: updated.email,
-          role: updated.role,
-          avatar: updated.avatar,
-          coverImage: updated.cover_image,
-          handle: updated.handle,
-          bio: updated.bio,
-          sunSign: updated.sun_sign || void 0,
-          moonSign: updated.moon_sign || void 0,
-          risingSign: updated.rising_sign || void 0,
-          rulingArcana: updated.ruling_arcana || void 0,
-          spiritualGift: updated.spiritual_gift || void 0,
-          isPrivate: !!updated.is_private,
-          coinsBalance: updated.coins_balance,
-          isAgeVerified: !!updated.is_age_verified,
-          spendingLimitDaily: updated.spending_limit_daily,
-          spendingLimitWeekly: updated.spending_limit_weekly,
-          spentToday: updated.spent_today,
-          spentThisWeek: updated.spent_this_week,
-          createdAt: updated.created_at
-        }
+        user: mapRowToUserSessionData(updated)
       });
     } catch (err) {
       res.status(500).json({ error: "Error al actualizar el perfil." });

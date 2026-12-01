@@ -1439,6 +1439,23 @@ export async function runMigrations(db: IDatabase): Promise<void> {
     `, ['011_enterprise_auth_oauth_workspace', new Date().toISOString()]);
     console.log('[Database] Migración 011_enterprise_auth_oauth_workspace completada.');
   }
+
+  // Migración 012: Purga de cuentas de pruebas automatizadas antiguas en entorno no-test
+  if (!isTestEnv && !appliedSet.has('012_purge_leftover_test_users')) {
+    console.log('[Database] Aplicando migración 012_purge_leftover_test_users...');
+    const testCondition = `id LIKE 'test_%' OR LOWER(email) LIKE '%.test' OR LOWER(email) LIKE '%.local' OR LOWER(email) LIKE '%@example.com' OR LOWER(email) LIKE '%_phase4@kabaly.com' OR LOWER(email) LIKE '%enterprise@kabaly.app'`;
+    const safeDel = async (sql: string) => {
+      try { await db.run(sql); } catch {}
+    };
+    await safeDel(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM user_workspace_items WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM tarotista_profiles WHERE user_id IN (SELECT id FROM users WHERE ${testCondition})`);
+    await safeDel(`DELETE FROM users WHERE ${testCondition}`);
+    await db.run(`
+      INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+    `, ['012_purge_leftover_test_users', new Date().toISOString()]);
+    console.log('[Database] Migración 012_purge_leftover_test_users completada.');
+  }
 }
 
 

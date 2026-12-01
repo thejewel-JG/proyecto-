@@ -527,14 +527,20 @@ export const App: React.FC = () => {
   }) => {
     if (!currentUser) return;
     try {
+      const tok = await getSecureToken();
       const res = await fetch('/api/users/profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
         body: JSON.stringify(updatedData),
       });
       const data = await res.json();
       if (data.success && data.user) {
         setCurrentUser(data.user);
+        localStorage.setItem('kabaly_user', JSON.stringify(data.user));
+        saveKnownAccount(data.user, tok || undefined);
         await fetchState();
         alert('Perfil e identidad astral actualizados correctamente.');
       } else if (data.error) {
