@@ -286,6 +286,7 @@ async function runMigrations(db) {
         bank_iban VARCHAR(64) NOT NULL
       );
     `);
+    const isTest = process.env.NODE_ENV === "test" || process.env.TEST_RUN === "true";
     const existingAdmin = await db.get("SELECT id FROM users WHERE role = ?", ["admin"]);
     if (!existingAdmin) {
       console.log("[Database] Creando cuenta de Administrador oficial con hash seguro...");
@@ -302,84 +303,86 @@ async function runMigrations(db) {
         adminPasswordHash,
         "admin",
         "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=200",
-        5e4,
-        1,
-        now,
-        now
-      ]);
-      const tarotistaPass = await import_bcryptjs.default.hash("LunaMistica2026!", 10);
-      await db.run(`
-        INSERT INTO users (
-          id, name, email, password_hash, role, avatar, coins_balance, is_age_verified, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        "usr_tarotista_1",
-        "Luna M\xEDstica",
-        "lunamistica@kabaly.app",
-        tarotistaPass,
-        "tarotista",
-        "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
-        4850,
-        1,
-        now,
-        now
-      ]);
-      await db.run(`
-        INSERT INTO tarotista_profiles (
-          id, user_id, professional_name, avatar, banner, specialties, bio, experience_years,
-          price_per_min_coins, price_per_min_eur, languages, country, is_verified, kyc_status,
-          stripe_connect_status, rating_average, total_reviews, total_readings, followers_count,
-          video_count, availability_status, custom_commission_percentage, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        "tar_1",
-        "usr_tarotista_1",
-        "Luna M\xEDstica",
-        "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
-        "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200",
-        JSON.stringify(["Tarot Marsella", "Rider-Waite", "Amor y Pareja", "Vidas Pasadas"]),
-        "Tarotista profesional con m\xE1s de 12 a\xF1os guiando caminos hacia la verdad del coraz\xF3n y la luz.",
-        12,
-        20,
-        2,
-        JSON.stringify(["Espa\xF1ol", "Ingl\xE9s"]),
-        "Espa\xF1a",
-        1,
-        "aprobado",
-        "conectado",
-        4.9,
-        142,
-        630,
-        2840,
-        45,
-        "online",
-        20,
-        now
-      ]);
-      await db.run(`
-        INSERT INTO videos (
-          id, tarotista_id, tarotista_name, tarotista_avatar, is_verified, title,
-          video_url, thumbnail_url, category, likes, comments_count, shares_count, sound_title,
-          is_premium, price_coins, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        "vid_1",
-        "tar_1",
-        "Luna M\xEDstica",
-        "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
-        1,
-        "Tirada General: Mensaje Urgente de tus Gu\xEDas para esta Luna Llena \u{1F315}\u2728",
-        "https://assets.mixkit.co/videos/preview/mixkit-mysterious-candle-burning-in-a-dark-room-41983-large.mp4",
-        "https://images.unsplash.com/photo-1532968961962-8a0cb3a2d4f5?auto=format&fit=crop&q=80&w=600",
-        "Tarot",
-        1420,
-        89,
-        245,
-        "Frecuencia 528Hz - Sanaci\xF3n y Amor Incondicional",
         0,
-        null,
+        1,
+        now,
         now
       ]);
+      if (isTest) {
+        const tarotistaPass = await import_bcryptjs.default.hash("LunaMistica2026!", 10);
+        await db.run(`
+          INSERT INTO users (
+            id, name, email, password_hash, role, avatar, coins_balance, is_age_verified, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          "usr_tarotista_1",
+          "Luna M\xEDstica",
+          "lunamistica@kabaly.app",
+          tarotistaPass,
+          "tarotista",
+          "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
+          4850,
+          1,
+          now,
+          now
+        ]);
+        await db.run(`
+          INSERT INTO tarotista_profiles (
+            id, user_id, professional_name, avatar, banner, specialties, bio, experience_years,
+            price_per_min_coins, price_per_min_eur, languages, country, is_verified, kyc_status,
+            stripe_connect_status, rating_average, total_reviews, total_readings, followers_count,
+            video_count, availability_status, custom_commission_percentage, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          "tar_1",
+          "usr_tarotista_1",
+          "Luna M\xEDstica",
+          "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
+          "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200",
+          JSON.stringify(["Tarot Marsella", "Rider-Waite", "Amor y Pareja", "Vidas Pasadas"]),
+          "Tarotista profesional.",
+          12,
+          20,
+          2,
+          JSON.stringify(["Espa\xF1ol", "Ingl\xE9s"]),
+          "Espa\xF1a",
+          1,
+          "aprobado",
+          "conectado",
+          4.9,
+          142,
+          630,
+          2840,
+          45,
+          "online",
+          20,
+          now
+        ]);
+        await db.run(`
+          INSERT INTO videos (
+            id, tarotista_id, tarotista_name, tarotista_avatar, is_verified, title,
+            video_url, thumbnail_url, category, likes, comments_count, shares_count, sound_title,
+            is_premium, price_coins, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          "vid_1",
+          "tar_1",
+          "Luna M\xEDstica",
+          "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
+          1,
+          "Tirada de prueba",
+          "https://assets.mixkit.co/videos/preview/mixkit-mysterious-candle-burning-in-a-dark-room-41983-large.mp4",
+          "https://images.unsplash.com/photo-1532968961962-8a0cb3a2d4f5?auto=format&fit=crop&q=80&w=600",
+          "Tarot",
+          1420,
+          89,
+          245,
+          "Frecuencia 528Hz",
+          0,
+          null,
+          now
+        ]);
+      }
     }
     await db.run(`
       INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
@@ -862,14 +865,17 @@ async function runMigrations(db) {
         UNIQUE(user_id, post_id)
       );
     `);
-    const existingStreams = await db.get("SELECT COUNT(*) as count FROM live_streams");
-    if (!existingStreams || existingStreams.count === 0) {
-      await db.run(`
-        INSERT OR IGNORE INTO live_streams (id, tarotista_id, tarotista_name, tarotista_avatar, is_verified, title, category, viewer_count, is_live, started_at)
-        VALUES 
-          ('live_1', 'usr_tarotista_1', 'Luna M\xEDstica', 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200', 1, 'Lectura Abierta de Tarot y Mensajes del Universo \u2728 | En Vivo', 'Tarot', 1240, 1, ?),
-          ('live_2', 'usr_tarotista_2', 'Astro Maestro', 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200', 1, 'An\xE1lisis Astrol\xF3gico Semanal & Consultas R\xE1pidas \u{1FA90}', 'Astrolog\xEDa', 890, 1, ?)
-      `, [now, now]);
+    const isTestStreams = process.env.NODE_ENV === "test" || process.env.TEST_RUN === "true";
+    if (isTestStreams) {
+      const existingStreams = await db.get("SELECT COUNT(*) as count FROM live_streams");
+      if (!existingStreams || existingStreams.count === 0) {
+        await db.run(`
+          INSERT OR IGNORE INTO live_streams (id, tarotista_id, tarotista_name, tarotista_avatar, is_verified, title, category, viewer_count, is_live, started_at)
+          VALUES 
+            ('live_1', 'usr_tarotista_1', 'Luna M\xEDstica', 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200', 1, 'Lectura Abierta de Tarot', 'Tarot', 1, 1, ?),
+            ('live_2', 'usr_tarotista_2', 'Astro Maestro', 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200', 1, 'An\xE1lisis Astrol\xF3gico', 'Astrolog\xEDa', 1, 1, ?)
+        `, [now, now]);
+      }
     }
     try {
       await db.run("CREATE INDEX IF NOT EXISTS idx_stream_gifts_active ON stream_gifts(is_active)");
@@ -962,148 +968,45 @@ async function runMigrations(db) {
     console.log("[Database] Migraci\xF3n 008_phase10_social_network_complete completada.");
   }
   if (!appliedSet.has("009_mockup_featured_oracles")) {
-    console.log("[Database] Aplicando migraci\xF3n: 009_mockup_featured_oracles...");
-    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    try {
-      const oracles = [
-        {
-          userId: "usr_tarotista_1",
-          profileId: "tar_1",
-          name: "Luna Astral",
-          email: "luna@kabaly.app",
-          handle: "@luna_astral",
-          avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400",
-          banner: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200",
-          bio: "Gu\xEDa espiritual y tarotista con m\xE1s de 10 a\xF1os de experiencia. Te ayudo a encontrar claridad, equilibrio y respuestas en tu camino. \u2728",
-          specialties: JSON.stringify(["Tarot", "Astrolog\xEDa", "Limpiezas energ\xE9ticas"]),
-          exp: 10,
-          coins: 15,
-          eur: 1.5,
-          rating: 5,
-          reviews: 326,
-          readings: 1420,
-          followers: 3400,
-          videos: 24
-        },
-        {
-          userId: "usr_tarotista_2",
-          profileId: "tar_2",
-          name: "El Caminante",
-          email: "caminante@kabaly.app",
-          handle: "@el_caminante",
-          avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=400",
-          banner: "https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&q=80&w=1200",
-          bio: "Int\xE9rprete de runas n\xF3rdicas y arcanos mayores. Revelando caminos ocultos.",
-          specialties: JSON.stringify(["Tarot", "Runas"]),
-          exp: 12,
-          coins: 12,
-          eur: 1.2,
-          rating: 4.9,
-          reviews: 212,
-          readings: 850,
-          followers: 1850,
-          videos: 12
-        },
-        {
-          userId: "usr_tarotista_3",
-          profileId: "tar_3",
-          name: "Madame Sol",
-          email: "madamesol@kabaly.app",
-          handle: "@madame_sol",
-          avatar: "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&q=80&w=400",
-          banner: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&q=80&w=1200",
-          bio: "Videncia pura y decodificaci\xF3n vibracional de la fecha de nacimiento.",
-          specialties: JSON.stringify(["Vidente", "Numerolog\xEDa"]),
-          exp: 18,
-          coins: 18,
-          eur: 1.8,
-          rating: 5,
-          reviews: 418,
-          readings: 1920,
-          followers: 4200,
-          videos: 30
-        }
-      ];
-      for (const o of oracles) {
-        const existingUser = await db.get("SELECT id FROM users WHERE id = ?", [o.userId]);
-        if (existingUser) {
-          await db.run(
-            `UPDATE users SET name = ?, handle = ?, avatar = ?, cover_image = ?, bio = ?, updated_at = ? WHERE id = ?`,
-            [o.name, o.handle, o.avatar, o.banner, o.bio, nowIso, o.userId]
-          );
-        } else {
-          await db.run(
-            `INSERT INTO users (id, name, email, password_hash, role, avatar, cover_image, handle, bio, coins_balance, is_age_verified, created_at, updated_at)
-             VALUES (?, ?, ?, '$2a$10$wT8K8U1QZc7O1pE2QZc7OeGg7dGZ7o4jJ5hGZ7o4jJ5hGZ7o4jJ5h', 'tarotista', ?, ?, ?, ?, 4500, 1, ?, ?)`,
-            [o.userId, o.name, o.email, o.avatar, o.banner, o.handle, o.bio, nowIso, nowIso]
-          );
-        }
-        const existingProf = await db.get("SELECT id FROM tarotista_profiles WHERE id = ?", [o.profileId]);
-        if (existingProf) {
-          await db.run(
-            `UPDATE tarotista_profiles
-             SET professional_name = ?, avatar = ?, banner = ?, specialties = ?, bio = ?,
-                 price_per_min_coins = ?, price_per_min_eur = ?, rating_average = ?,
-                 total_reviews = ?, followers_count = ?, availability_status = 'online'
-             WHERE id = ?`,
-            [o.name, o.avatar, o.banner, o.specialties, o.bio, o.coins, o.eur, o.rating, o.reviews, o.followers, o.profileId]
-          );
-        } else {
-          await db.run(
-            `INSERT INTO tarotista_profiles (id, user_id, professional_name, avatar, banner, specialties, bio, experience_years, price_per_min_coins, price_per_min_eur, languages, country, is_verified, kyc_status, stripe_connect_status, rating_average, total_reviews, total_readings, followers_count, video_count, availability_status, custom_commission_percentage, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '["Espa\xF1ol"]', 'Espa\xF1a', 1, 'aprobado', 'conectado', ?, ?, ?, ?, ?, 'online', 20, ?)`,
-            [o.profileId, o.userId, o.name, o.avatar, o.banner, o.specialties, o.bio, o.exp, o.coins, o.eur, o.rating, o.reviews, o.readings, o.followers, o.videos, nowIso]
-          );
-        }
-      }
-      const seedPosts = [
-        {
-          id: "post_luna_1",
-          title: "Arcano del Sol: Iluminaci\xF3n y Triunfo",
-          category: "Tarot",
-          thumbnail: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=800",
-          likes: 842,
-          comments: 56
-        },
-        {
-          id: "post_luna_2",
-          title: "Portal de Luna Llena C\xF3smica",
-          category: "Astrolog\xEDa",
-          thumbnail: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&q=80&w=800",
-          likes: 1205,
-          comments: 98
-        },
-        {
-          id: "post_luna_3",
-          title: "Ritual Sagrado de Velas y Salvia Blanca",
-          category: "Rituales",
-          thumbnail: "https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?auto=format&fit=crop&q=80&w=800",
-          likes: 670,
-          comments: 42
-        }
-      ];
-      for (const sp of seedPosts) {
-        const existingPost = await db.get("SELECT id FROM videos WHERE id = ?", [sp.id]);
-        if (existingPost) {
-          await db.run(
-            `UPDATE videos SET thumbnail_url = ?, video_url = ?, likes = ? WHERE id = ?`,
-            [sp.thumbnail, sp.thumbnail, sp.likes, sp.id]
-          );
-        } else {
-          await db.run(
-            `INSERT INTO videos (id, tarotista_id, tarotista_name, tarotista_avatar, is_verified, title, video_url, thumbnail_url, category, likes, comments_count, shares_count, sound_title, is_premium, price_coins, created_at, media_type, description, is_deleted)
-             VALUES (?, 'usr_tarotista_1', 'Luna Astral', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400', 1, ?, ?, ?, ?, ?, ?, 15, 'Sinton\xEDa C\xF3smica 432Hz', 0, NULL, ?, 'video', 'Canalizaci\xF3n de luz y gu\xEDa para este ciclo estelar.', 0)`,
-            [sp.id, sp.title, sp.thumbnail, sp.thumbnail, sp.category, sp.likes, sp.comments, nowIso]
-          );
-        }
-      }
-    } catch (err) {
-      console.warn("[Database] Advertencia al sembrar or\xE1culos de portada:", err.message);
-    }
     await db.run(`
       INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
     `, ["009_mockup_featured_oracles", (/* @__PURE__ */ new Date()).toISOString()]);
-    console.log("[Database] Migraci\xF3n 009_mockup_featured_oracles completada.");
+    console.log("[Database] Migraci\xF3n 009_mockup_featured_oracles completada (sin datos ficticios).");
+  }
+  const isTestEnv = process.env.NODE_ENV === "test" || process.env.TEST_RUN === "true";
+  if (!isTestEnv && !appliedSet.has("010_clean_launch_purge_fake_data")) {
+    console.log("[Database] Aplicando migraci\xF3n 010_clean_launch_purge_fake_data: eliminando perfiles e informaci\xF3n ficticia...");
+    const fakeUserIds = `('usr_tarotista_1', 'usr_tarotista_2', 'usr_tarotista_3', 'usr_cliente_1', 'usr_q_2')`;
+    const fakeEmails = `('luna@kabaly.app', 'lunamistica@kabaly.app', 'caminante@kabaly.app', 'madamesol@kabaly.app', 'astromaestro@kabaly.app', 'soldeoriente@kabaly.app', 'elena@gmail.com')`;
+    const fakeTarIds = `('tar_1', 'tar_2', 'tar_3')`;
+    const fakeVideoIds = `('vid_1', 'post_luna_1', 'post_luna_2', 'post_luna_3')`;
+    const safePurge = async (sql) => {
+      try {
+        await db.run(sql);
+      } catch (e) {
+      }
+    };
+    await safePurge(`DELETE FROM post_likes WHERE video_id IN ${fakeVideoIds} OR user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM saved_posts WHERE video_id IN ${fakeVideoIds} OR user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM comments WHERE video_id IN ${fakeVideoIds} OR author_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM post_unlocks WHERE post_id IN ${fakeVideoIds} OR author_id IN ${fakeUserIds} OR user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM videos WHERE id IN ${fakeVideoIds} OR tarotista_id IN ${fakeUserIds} OR tarotista_id IN ${fakeTarIds}`);
+    await safePurge(`DELETE FROM live_streams WHERE id IN ('live_1', 'live_2') OR tarotista_id IN ${fakeUserIds} OR tarotista_id IN ${fakeTarIds}`);
+    await safePurge(`DELETE FROM stream_gift_events WHERE stream_id IN ('live_1', 'live_2')`);
+    await safePurge(`DELETE FROM stream_gift_transactions WHERE stream_id IN ('live_1', 'live_2')`);
+    await safePurge(`DELETE FROM follows WHERE follower_id IN ${fakeUserIds} OR following_id IN ${fakeUserIds} OR following_id IN ${fakeTarIds}`);
+    await safePurge(`DELETE FROM stories WHERE user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM profile_highlights WHERE user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM notifications WHERE user_id IN ${fakeUserIds} OR actor_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM reviews WHERE tarotista_id IN ${fakeTarIds} OR tarotista_id IN ${fakeUserIds} OR client_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM consultations WHERE tarotista_id IN ${fakeTarIds} OR tarotista_id IN ${fakeUserIds} OR client_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM tarotista_profiles WHERE id IN ${fakeTarIds} OR user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM sessions WHERE user_id IN ${fakeUserIds}`);
+    await safePurge(`DELETE FROM users WHERE id IN ${fakeUserIds} OR LOWER(email) IN ${fakeEmails}`);
+    await db.run(`
+      INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+    `, ["010_clean_launch_purge_fake_data", (/* @__PURE__ */ new Date()).toISOString()]);
+    console.log("[Database] Migraci\xF3n 010_clean_launch_purge_fake_data completada. Base de datos lista para lanzamiento real.");
   }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError;
@@ -4376,36 +4279,37 @@ var uploadPrivateChatMiddleware = (0, import_multer.default)({
 // src/data/initialData.ts
 var initialCoinPackages = [
   {
-    id: "pack_intro",
-    name: "Pack Intro",
-    coins: 50,
-    priceEur: 4.99,
+    id: "pack_iniciacion",
+    name: "Pack Iniciaci\xF3n",
+    coins: 100,
+    priceEur: 9.99,
+    badge: "Iniciaci\xF3n",
     icon: "toll"
-  },
-  {
-    id: "pack_master",
-    name: "Pack Maestro",
-    coins: 200,
-    priceEur: 19.99,
-    badge: "M\xC1S POPULAR",
-    popular: true,
-    icon: "workspace_premium"
   },
   {
     id: "pack_astral",
     name: "Pack Astral",
-    coins: 500,
-    priceEur: 45.99,
-    badge: "MEJOR VALOR",
+    coins: 300,
+    priceEur: 24.99,
+    badge: "Popular",
+    popular: true,
     icon: "auto_awesome"
   },
   {
-    id: "pack_galactico",
-    name: "Pack Gal\xE1ctico",
-    coins: 1e3,
-    priceEur: 84.99,
-    badge: "DESCUENTO 30%",
-    icon: "brightness_high"
+    id: "pack_mistico",
+    name: "Pack M\xEDstico",
+    coins: 600,
+    priceEur: 44.99,
+    badge: "Ahorro 25%",
+    icon: "diamond"
+  },
+  {
+    id: "pack_cosmico",
+    name: "Pack C\xF3smico",
+    coins: 1500,
+    priceEur: 99.99,
+    badge: "VIP",
+    icon: "crown"
   }
 ];
 var initialGifts = [
@@ -4436,51 +4340,6 @@ var initialGifts = [
     icon: "auto_awesome",
     costCoins: 500,
     description: "M\xE1ximo tributo de agradecimiento"
-  }
-];
-var initialLiveStreams = [
-  {
-    id: "live_1",
-    tarotistaId: "tar_1",
-    tarotistaName: "Luna M\xEDstica",
-    tarotistaAvatar: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200",
-    title: "Lectura Abierta de Tarot y Mensajes del Universo \u2728 | En Vivo",
-    category: "Tarot",
-    viewersCount: 1240,
-    isLive: true,
-    inPrivateConsultation: false,
-    streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4",
-    queueUsers: [
-      {
-        id: "usr_cliente_1",
-        name: "Elena Pastor",
-        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200",
-        joinedAt: "2026-07-26T03:10:00Z",
-        durationMinutes: 10,
-        consultationType: "videollamada"
-      },
-      {
-        id: "usr_q_2",
-        name: "Carlos Ruiz",
-        avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=200",
-        joinedAt: "2026-07-26T03:15:00Z",
-        durationMinutes: 15,
-        consultationType: "audio"
-      }
-    ]
-  },
-  {
-    id: "live_2",
-    tarotistaId: "tar_2",
-    tarotistaName: "Astro Maestro",
-    tarotistaAvatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200",
-    title: "An\xE1lisis Astrol\xF3gico Semanal & Consultas R\xE1pidas \u{1FA90}",
-    category: "Astrolog\xEDa",
-    viewersCount: 890,
-    isLive: true,
-    inPrivateConsultation: false,
-    streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-starry-sky-at-night-4286-large.mp4",
-    queueUsers: []
   }
 ];
 
@@ -6580,25 +6439,20 @@ async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200",
+        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
         title: r.title,
         category: r.category || "Tarot",
-        viewersCount: r.viewer_count || 12,
+        viewersCount: r.viewer_count || 1,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4",
         queueUsers: []
       }));
-      const seenStreamIds = new Set(mappedDbStreams.map((s) => s.id));
-      const combinedLiveStreams = [
-        ...mappedDbStreams,
-        ...initialLiveStreams.filter((s) => !seenStreamIds.has(s.id))
-      ];
       res.json({
         currentUser,
         tarotistaProfiles: publicTarotistas,
         videos: publicVideos,
-        liveStreams: combinedLiveStreams,
+        liveStreams: mappedDbStreams,
         reviews: publicReviews,
         gifts: giftCatalog,
         consultations: userConsultations,
@@ -7413,10 +7267,10 @@ async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200",
+        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
         title: r.title,
         category: r.category || "Tarot",
-        viewersCount: r.viewer_count || 18,
+        viewersCount: r.viewer_count || 1,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4",
@@ -7427,16 +7281,11 @@ async function createServerApp() {
       res.status(500).json({ error: "Error al listar directos." });
     }
   });
-  app.post("/api/streams/start", async (req2, res) => {
+  app.post("/api/streams/start", requireAuth, async (req2, res) => {
     try {
       const db = await getDb();
-      const user = req2.user || {
-        id: "usr_tarotista_1",
-        name: "Or\xE1culo KABALY",
-        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200",
-        role: "tarotista"
-      };
-      const title = (req2.body?.title || `Directo Espiritual de ${user.name} \u2728`).trim().slice(0, 140);
+      const user = req2.user;
+      const title = (req2.body?.title || `Directo de ${user.name} \u2728`).trim().slice(0, 140);
       const category = (req2.body?.category || "Tarot").trim();
       const streamVideoUrl = req2.body?.streamVideoUrl || "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4";
       const now = (/* @__PURE__ */ new Date()).toISOString();
