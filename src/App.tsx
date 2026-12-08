@@ -1319,13 +1319,23 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Modal: Crear Publicación / Reel desde dispositivo */}
+      {/* Modal: Crear Publicación / Reel / Historia / LIVE con Cámara Selfie & Trasera */}
       <CreatePostModal
         isOpen={showCreatePostModal}
         onClose={() => setShowCreatePostModal(false)}
         onPostCreated={() => {
           setShowCreatePostModal(false);
           fetchState();
+        }}
+        onStoryCreated={() => {
+          fetchState();
+          setActiveTab('feed');
+        }}
+        onStartLive={() => {
+          setShowCreatePostModal(false);
+          setAutoOpenGoLive(true);
+          setSelectedTarotistaId(null);
+          setActiveTab('live');
         }}
       />
 
