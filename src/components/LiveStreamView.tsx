@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Room, RoomEvent, Track } from 'livekit-client';
 import { LiveStream, User, Gift, GiftEvent, ChatMessage, TarotistaProfile } from '../types';
+import { getSecureToken } from '../utils/nativeBridge';
 
 const LIVE_ARCANA_DECK = [
   { name: 'XVII · La Estrella', meaning: 'Renovación espiritual, fe, sanación y bendición astral en tu camino ✨' },
@@ -92,6 +94,11 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const localStreamRef = useRef<MediaStream | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const livekitRoomRef = useRef<Room | null>(null);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [livekitConnected, setLivekitConnected] = useState(false);
 
   useEffect(() => {
     if (!isBroadcasting) {
@@ -182,14 +189,105 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     }
   };
 
-  // Limpiar cámara al desmontar
+  const disconnectLiveKit = useCallback(() => {
+    if (livekitRoomRef.current) {
+      try {
+        livekitRoomRef.current.disconnect();
+      } catch {}
+      livekitRoomRef.current = null;
+    }
+    setHasRemoteVideo(false);
+    setLivekitConnected(false);
+  }, []);
+
+  const connectLiveKitRoom = useCallback(
+    async (streamId: string, asHost: boolean) => {
+      try {
+        disconnectLiveKit();
+        const tok = await getSecureToken();
+        const res = await fetch(`/api/streams/${encodeURIComponent(streamId)}/livekit-token`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token || !data.url) return;
+
+        const room = new Room({ adaptiveStream: true, dynacast: true });
+        livekitRoomRef.current = room;
+
+        const attachTrack = (track: any) => {
+          if (track.kind === Track.Kind.Video && remoteVideoRef.current) {
+            track.attach(remoteVideoRef.current);
+            setHasRemoteVideo(true);
+          } else if (track.kind === Track.Kind.Audio && remoteAudioRef.current) {
+            track.attach(remoteAudioRef.current);
+          }
+        };
+
+        room.on(RoomEvent.TrackSubscribed, (track) => attachTrack(track));
+        room.on(RoomEvent.TrackUnsubscribed, (track) => {
+          track.detach();
+          if (track.kind === Track.Kind.Video) {
+            setHasRemoteVideo(false);
+          }
+        });
+        room.on(RoomEvent.Disconnected, () => {
+          setHasRemoteVideo(false);
+          setLivekitConnected(false);
+        });
+
+        await room.connect(data.url, data.token);
+        setLivekitConnected(true);
+
+        // Suscribirse a pistas ya publicadas por el emisor al entrar como espectador
+        room.remoteParticipants.forEach((participant) => {
+          participant.trackPublications.forEach((pub) => {
+            if (pub.isSubscribed && pub.track) {
+              attachTrack(pub.track);
+            }
+          });
+        });
+
+        // Si somos el emisor, publicar cámara y micrófono en LiveKit WebRTC
+        if (asHost && data.isHost) {
+          const localMedia = localStreamRef.current;
+          if (localMedia) {
+            for (const track of localMedia.getTracks()) {
+              await room.localParticipant.publishTrack(track).catch(() => {});
+            }
+          } else {
+            await room.localParticipant.setCameraEnabled(true).catch(() => {});
+            await room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn('[LiveKit]', err);
+      }
+    },
+    [disconnectLiveKit]
+  );
+
+  // Limpiar cámara y sala LiveKit al desmontar
   useEffect(() => {
     return () => {
+      disconnectLiveKit();
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
-  }, []);
+  }, [disconnectLiveKit]);
+
+  // Conectar automáticamente como espectador LiveKit cuando se abre un directo ajeno
+  useEffect(() => {
+    if (!currentStream?.id || isBroadcasting) return;
+    connectLiveKitRoom(currentStream.id, false);
+    return () => {
+      if (!isBroadcasting) disconnectLiveKit();
+    };
+  }, [currentStream?.id, isBroadcasting, connectLiveKitRoom, disconnectLiveKit]);
 
   // Escuchar chat en vivo y cartas reveladas vía SSE
   useEffect(() => {
@@ -385,6 +483,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       setIsBroadcasting(true);
       setShowGoLiveModal(false);
       onStreamStarted?.(createdStream);
+      connectLiveKitRoom(createdStream.id, true);
 
       setChatMessages([
         {
@@ -408,6 +507,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
   const handleStopLiveBroadcast = async () => {
     if (!currentStream) return;
+    disconnectLiveKit();
     try {
       await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/end`, {
         method: 'POST',
@@ -988,8 +1088,18 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
       {/* Main 9:16 TikTok LIVE Canvas */}
       <div className="relative w-full h-[calc(100vh-165px)] min-h-[540px] bg-[#0B0911] overflow-hidden rounded-3xl border border-[#E5B54F]/35 shadow-2xl flex flex-col justify-between">
-        {/* Background Video: Real WebRTC Camera whenever mediaStream is active, otherwise Ambient Tarot Stream */}
+        {/* Background Video: Local WebRTC Camera (Broadcaster) -> Remote LiveKit Stream (Viewer) -> Ambient Fallback */}
         <div className="absolute inset-0 z-0 bg-[#08040E]">
+          <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            style={{ filter: activeAuraCss }}
+            className={`w-full h-full object-cover ${
+              !(mediaStream && useCameraMode && !isCameraOff) && hasRemoteVideo ? 'block' : 'hidden'
+            }`}
+          />
           {mediaStream && useCameraMode && !isCameraOff ? (
             <video
               ref={attachLiveVideoRef}
@@ -999,7 +1109,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
               style={{ filter: activeAuraCss }}
               className="w-full h-full object-cover scale-x-[-1]"
             />
-          ) : (
+          ) : !hasRemoteVideo ? (
             <video
               src={currentStream.streamVideoUrl || 'https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4'}
               autoPlay
@@ -1009,7 +1119,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
               style={{ filter: activeAuraCss }}
               className="w-full h-full object-cover brightness-75"
             />
-          )}
+          ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0911] via-transparent to-black/60 pointer-events-none" />
         </div>
 

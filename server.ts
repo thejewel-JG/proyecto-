@@ -9,6 +9,7 @@ import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { AccessToken } from 'livekit-server-sdk';
 
 import { initDatabase, getDb, getDbError, getDbStatus } from './src/db/database';
 import {
@@ -1748,6 +1749,66 @@ export async function createServerApp() {
       res.json({ success: true, streamId: req.params.id });
     } catch (err: any) {
       res.status(500).json({ error: 'Error al finalizar directo.' });
+    }
+  });
+
+  // 9.3f2 LiveKit WebRTC: estado y generación segura de token para emisor y espectadores
+  app.get('/api/livekit/status', (_req, res) => {
+    const url = process.env.LIVEKIT_URL || '';
+    const key = process.env.LIVEKIT_API_KEY || '';
+    const secret = process.env.LIVEKIT_API_SECRET || '';
+    const configured = Boolean(url && key && secret && !url.includes('tu-proyecto') && !key.includes('TU_'));
+    res.json({ configured, url: configured ? url : undefined });
+  });
+
+  app.post('/api/streams/:id/livekit-token', async (req, res) => {
+    try {
+      const url = process.env.LIVEKIT_URL || '';
+      const key = process.env.LIVEKIT_API_KEY || '';
+      const secret = process.env.LIVEKIT_API_SECRET || '';
+      if (!url || !key || !secret || url.includes('tu-proyecto') || key.includes('TU_')) {
+        return res.status(503).json({ error: 'LiveKit WebRTC no está configurado en el servidor.' });
+      }
+
+      const db = await getDb();
+      const streamRow = await db.get<any>('SELECT * FROM live_streams WHERE id = ?', [req.params.id]);
+      if (!streamRow) {
+        return res.status(404).json({ error: 'Sala de directo no encontrada.' });
+      }
+
+      const currentUser = req.user;
+      const isHost = Boolean(
+        currentUser && (currentUser.id === streamRow.tarotista_id || currentUser.role === 'admin')
+      );
+      const identity = currentUser
+        ? `${currentUser.id}`
+        : `guest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const participantName = currentUser ? currentUser.name : 'Espectador Invitado';
+      const roomName = `kabaly_live_${streamRow.id}`;
+
+      const at = new AccessToken(key, secret, {
+        identity,
+        name: participantName,
+        ttl: '4h',
+      });
+      at.addGrant({
+        roomJoin: true,
+        room: roomName,
+        canPublish: isHost,
+        canPublishData: Boolean(currentUser),
+        canSubscribe: true,
+      });
+
+      const token = await at.toJwt();
+      res.json({
+        success: true,
+        token,
+        url,
+        roomName,
+        isHost,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Error al generar token LiveKit.' });
     }
   });
 
