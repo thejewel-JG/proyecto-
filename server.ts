@@ -150,6 +150,11 @@ import {
   withdrawPost,
 } from './src/services/giftAndUnlockService';
 import { processUploadedMedia } from './src/services/storageService';
+import {
+  checkImageSafety,
+  compressImageWithSharp,
+  extractVideoThumbnailWithFfmpeg,
+} from './src/services/mediaPipelineService';
 import { realtimeHub } from './src/services/realtimeService';
 import { sendKabalyEmail, EmailTemplates } from './src/services/emailService';
 
@@ -838,18 +843,46 @@ export async function createServerApp() {
       }
 
       const isVideo = req.file.mimetype.startsWith('video');
-      const localUrl = `/uploads/${req.file.filename}`;
-      const uploaded = await processUploadedMedia(req.file.path, localUrl, 'kabaly_media');
+      let targetPath = req.file.path;
+      let targetFilename = req.file.filename;
+      let finalSize = req.file.size;
+      let thumbnailUrl: string | undefined;
+
+      if (!isVideo) {
+        const safety = await checkImageSafety(targetPath);
+        if (!safety.safe) {
+          fs.promises.unlink(targetPath).catch(() => {});
+          return res.status(400).json({ error: safety.reason || 'Imagen rechazada por moderación.' });
+        }
+        const compressed = await compressImageWithSharp(targetPath, targetFilename);
+        targetPath = compressed.filePath;
+        targetFilename = compressed.filename;
+        finalSize = compressed.size;
+      } else {
+        const thumbRes = await extractVideoThumbnailWithFfmpeg(targetPath, targetFilename);
+        if (thumbRes.thumbnailPath && thumbRes.thumbnailPublicUrl) {
+          const uploadedThumb = await processUploadedMedia(
+            thumbRes.thumbnailPath,
+            thumbRes.thumbnailPublicUrl,
+            'kabaly_thumbs'
+          );
+          thumbnailUrl = uploadedThumb.url;
+        }
+      }
+
+      const localUrl = `/uploads/${targetFilename}`;
+      const uploaded = await processUploadedMedia(targetPath, localUrl, 'kabaly_media');
 
       res.status(200).json({
         success: true,
         url: uploaded.url,
+        thumbnailUrl: thumbnailUrl || (!isVideo ? uploaded.url : undefined),
         storageProvider: uploaded.provider,
         type: isVideo ? 'video' : 'image',
         mediaType: isVideo ? 'video' : 'image',
-        filename: req.file.filename,
+        filename: targetFilename,
         originalName: req.file.originalname,
-        size: req.file.size,
+        size: finalSize,
       });
     });
   });

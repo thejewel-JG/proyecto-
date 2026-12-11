@@ -5,6 +5,8 @@ import { CreateStoryModal } from './CreateStoryModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryViewersModal } from './StoryViewersModal';
 import { CommentsDrawer } from './CommentsDrawer';
+import { SmartVideoPlayer } from './SmartVideoPlayer';
+import { playLikePop } from '../utils/soundEffects';
 
 interface FeedViewProps {
   videos?: Video[];
@@ -179,6 +181,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
   const handleDoubleTapLike = (postId: string) => {
     setDoubleTapHeartPostId(postId);
+    playLikePop();
     setTimeout(() => setDoubleTapHeartPostId(null), 900);
     handleToggleLike(postId, true);
   };
@@ -868,7 +871,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 className="relative aspect-[9/12] w-full rounded-2xl overflow-hidden bg-black border border-white/5 cursor-pointer select-none"
               >
                 {post.mediaType === 'video' ? (
-                  <video
+                  <SmartVideoPlayer
                     src={post.videoUrl}
                     poster={post.thumbnailUrl}
                     controls

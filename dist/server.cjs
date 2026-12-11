@@ -2076,8 +2076,8 @@ module.exports = __toCommonJS(server_exports);
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_express = __toESM(require("express"), 1);
 var import_cookie_parser = __toESM(require("cookie-parser"), 1);
-var import_path3 = __toESM(require("path"), 1);
-var import_fs4 = __toESM(require("fs"), 1);
+var import_path4 = __toESM(require("path"), 1);
+var import_fs5 = __toESM(require("fs"), 1);
 var import_vite = require("vite");
 var import_genai = require("@google/genai");
 var import_livekit_server_sdk = require("livekit-server-sdk");
@@ -6358,6 +6358,117 @@ async function processUploadedMedia(localFilePath, localPublicPath, folder = "ka
   };
 }
 
+// src/services/mediaPipelineService.ts
+var import_fs4 = __toESM(require("fs"), 1);
+var import_path3 = __toESM(require("path"), 1);
+var import_child_process = require("child_process");
+var import_util = require("util");
+var execFileAsync = (0, import_util.promisify)(import_child_process.execFile);
+async function checkImageSafety(filePath) {
+  try {
+    const pyScript = `
+import sys, json
+from nudenet import NudeDetector
+detector = NudeDetector()
+res = detector.detect(sys.argv[1])
+unsafe_labels = {'FEMALE_BREAST_EXPOSED', 'FEMALE_GENITALIA_EXPOSED', 'MALE_GENITALIA_EXPOSED', 'ANUS_EXPOSED', 'BUTTOCKS_EXPOSED'}
+hits = [r for r in res if r.get('class') in unsafe_labels and float(r.get('score', 0)) >= 0.65]
+print(json.dumps({'safe': len(hits) == 0, 'hits': len(hits)}))
+`;
+    const { stdout } = await execFileAsync("python3", ["-c", pyScript, filePath], { timeout: 6e3 });
+    const parsed = JSON.parse(stdout.trim());
+    if (parsed && parsed.safe === false) {
+      return {
+        safe: false,
+        reason: "La imagen contiene desnudez expl\xEDcita detectada por NudeNet y no cumple las normas de KABALY.",
+        engine: "nudenet"
+      };
+    }
+    return { safe: true, engine: "nudenet" };
+  } catch {
+  }
+  try {
+    const sharpMod = await import("sharp");
+    const sharp = sharpMod.default || sharpMod;
+    const { data, info } = await sharp(filePath).resize(96, 96, { fit: "inside" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let skinPixels = 0;
+    const totalPixels = info.width * info.height;
+    for (let i = 0; i < data.length; i += 3) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (r > 95 && g > 40 && b > 20 && Math.max(r, g, b) - Math.min(r, g, b) > 15 && Math.abs(r - g) > 15 && r > g && r > b) {
+        skinPixels++;
+      }
+    }
+    const skinRatio = totalPixels > 0 ? skinPixels / totalPixels : 0;
+    if (process.env.NUDENET_STRICT === "true" && skinRatio > 0.78) {
+      return {
+        safe: false,
+        reason: "Contenido bloqueado preventivamente por el filtro de seguridad visual.",
+        engine: "sharp-heuristic"
+      };
+    }
+    return { safe: true, engine: "sharp-heuristic" };
+  } catch {
+    return { safe: true, engine: "skipped" };
+  }
+}
+async function compressImageWithSharp(inputPath, originalFilename) {
+  try {
+    const sharpMod = await import("sharp");
+    const sharp = sharpMod.default || sharpMod;
+    const dir = import_path3.default.dirname(inputPath);
+    const base = import_path3.default.basename(originalFilename, import_path3.default.extname(originalFilename));
+    const outFilename = `${base}_opt.webp`;
+    const outPath = import_path3.default.join(dir, outFilename);
+    await sharp(inputPath).rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toFile(outPath);
+    const stat = await import_fs4.default.promises.stat(outPath);
+    if (outPath !== inputPath) {
+      import_fs4.default.promises.unlink(inputPath).catch(() => {
+      });
+    }
+    return { filePath: outPath, filename: outFilename, size: stat.size };
+  } catch (err) {
+    console.warn("[Sharp] Usando archivo original sin comprimir:", err?.message);
+    const stat = await import_fs4.default.promises.stat(inputPath);
+    return { filePath: inputPath, filename: originalFilename, size: stat.size };
+  }
+}
+async function extractVideoThumbnailWithFfmpeg(videoPath, videoFilename) {
+  try {
+    const ffmpegMod = await import("fluent-ffmpeg");
+    const ffmpeg = ffmpegMod.default || ffmpegMod;
+    const installer = await import("@ffmpeg-installer/ffmpeg");
+    const ffmpegPath = installer.default?.path || installer.path;
+    if (ffmpegPath) {
+      ffmpeg.setFfmpegPath(ffmpegPath);
+    }
+    const dir = import_path3.default.dirname(videoPath);
+    const base = import_path3.default.basename(videoFilename, import_path3.default.extname(videoFilename));
+    const thumbFilename = `${base}_thumb.jpg`;
+    const thumbPath = import_path3.default.join(dir, thumbFilename);
+    await new Promise((resolve, reject) => {
+      ffmpeg(videoPath).on("end", () => resolve()).on("error", (err) => reject(err)).screenshots({
+        count: 1,
+        timemarks: ["0.3"],
+        filename: thumbFilename,
+        folder: dir,
+        size: "720x?"
+      });
+    });
+    if (import_fs4.default.existsSync(thumbPath)) {
+      return {
+        thumbnailPath: thumbPath,
+        thumbnailPublicUrl: `/uploads/${thumbFilename}`
+      };
+    }
+  } catch (err) {
+    console.warn("[FFmpeg] No se pudo extraer miniatura del v\xEDdeo:", err?.message);
+  }
+  return {};
+}
+
 // src/services/realtimeService.ts
 var RealtimeHub = class {
   constructor() {
@@ -6971,9 +7082,9 @@ async function createServerApp() {
   app.use(import_express.default.urlencoded({ extended: true }));
   app.use((0, import_cookie_parser.default)());
   app.use(attachUserMiddleware);
-  const uploadsDir = import_path3.default.join(process.cwd(), "uploads");
-  if (!import_fs4.default.existsSync(uploadsDir)) {
-    import_fs4.default.mkdirSync(uploadsDir, { recursive: true });
+  const uploadsDir = import_path4.default.join(process.cwd(), "uploads");
+  if (!import_fs5.default.existsSync(uploadsDir)) {
+    import_fs5.default.mkdirSync(uploadsDir, { recursive: true });
   }
   app.use("/uploads", import_express.default.static(uploadsDir));
   app.get("/api/health", (req2, res) => {
@@ -7497,17 +7608,44 @@ async function createServerApp() {
         return res.status(400).json({ error: "No se ha enviado ning\xFAn archivo multimedia." });
       }
       const isVideo = req2.file.mimetype.startsWith("video");
-      const localUrl = `/uploads/${req2.file.filename}`;
-      const uploaded = await processUploadedMedia(req2.file.path, localUrl, "kabaly_media");
+      let targetPath = req2.file.path;
+      let targetFilename = req2.file.filename;
+      let finalSize = req2.file.size;
+      let thumbnailUrl;
+      if (!isVideo) {
+        const safety = await checkImageSafety(targetPath);
+        if (!safety.safe) {
+          import_fs5.default.promises.unlink(targetPath).catch(() => {
+          });
+          return res.status(400).json({ error: safety.reason || "Imagen rechazada por moderaci\xF3n." });
+        }
+        const compressed = await compressImageWithSharp(targetPath, targetFilename);
+        targetPath = compressed.filePath;
+        targetFilename = compressed.filename;
+        finalSize = compressed.size;
+      } else {
+        const thumbRes = await extractVideoThumbnailWithFfmpeg(targetPath, targetFilename);
+        if (thumbRes.thumbnailPath && thumbRes.thumbnailPublicUrl) {
+          const uploadedThumb = await processUploadedMedia(
+            thumbRes.thumbnailPath,
+            thumbRes.thumbnailPublicUrl,
+            "kabaly_thumbs"
+          );
+          thumbnailUrl = uploadedThumb.url;
+        }
+      }
+      const localUrl = `/uploads/${targetFilename}`;
+      const uploaded = await processUploadedMedia(targetPath, localUrl, "kabaly_media");
       res.status(200).json({
         success: true,
         url: uploaded.url,
+        thumbnailUrl: thumbnailUrl || (!isVideo ? uploaded.url : void 0),
         storageProvider: uploaded.provider,
         type: isVideo ? "video" : "image",
         mediaType: isVideo ? "video" : "image",
-        filename: req2.file.filename,
+        filename: targetFilename,
         originalName: req2.file.originalname,
-        size: req2.file.size
+        size: finalSize
       });
     });
   });
@@ -8394,8 +8532,8 @@ async function createServerApp() {
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
       if (req2.query.stream === "true" && access.mediaUrl.startsWith("/uploads/")) {
-        const localPath = import_path3.default.join(process.cwd(), access.mediaUrl.replace(/^\//, ""));
-        if (import_fs4.default.existsSync(localPath)) {
+        const localPath = import_path4.default.join(process.cwd(), access.mediaUrl.replace(/^\//, ""));
+        if (import_fs5.default.existsSync(localPath)) {
           return res.sendFile(localPath);
         }
       }
@@ -8987,8 +9125,8 @@ data: ${JSON.stringify({ userId, onlineUsers: realtimeHub.getOnlineUserIds() })}
   app.get("/api/chat/attachments/:id", requireAuth, async (req2, res) => {
     try {
       const attachInfo = await getChatAttachmentForUser(req2.params.id, req2.user.id);
-      const filePath = import_path3.default.join(PRIVATE_CHAT_DIR, attachInfo.filename);
-      if (!import_fs4.default.existsSync(filePath)) {
+      const filePath = import_path4.default.join(PRIVATE_CHAT_DIR, attachInfo.filename);
+      if (!import_fs5.default.existsSync(filePath)) {
         return res.status(404).json({ error: "El archivo adjunto no existe en disco." });
       }
       res.setHeader("Content-Type", attachInfo.mimeType);
@@ -9120,13 +9258,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = import_path3.default.join(process.cwd(), "dist");
-    const indexHtmlPath = import_path3.default.join(distPath, "index.html");
-    if (import_fs4.default.existsSync(distPath)) {
+    const distPath = import_path4.default.join(process.cwd(), "dist");
+    const indexHtmlPath = import_path4.default.join(distPath, "index.html");
+    if (import_fs5.default.existsSync(distPath)) {
       app.use(import_express.default.static(distPath));
     }
     app.get("*", (req2, res) => {
-      if (import_fs4.default.existsSync(indexHtmlPath)) {
+      if (import_fs5.default.existsSync(indexHtmlPath)) {
         res.sendFile(indexHtmlPath);
       } else {
         res.status(503).send(`

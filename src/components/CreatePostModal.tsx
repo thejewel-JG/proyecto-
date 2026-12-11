@@ -1,6 +1,15 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Category, Video } from '../types';
 import { getSecureToken } from '../utils/nativeBridge';
+import { FabricPhotoEditor } from './FabricPhotoEditor';
+import { playShutterSound } from '../utils/soundEffects';
+
+const BEAUTY_FILTERS: { id: string; label: string; css: string }[] = [
+  { id: 'natural', label: 'Natural', css: '' },
+  { id: 'beauty', label: 'Belleza ✨', css: 'brightness(1.06) contrast(0.96) saturate(1.12) blur(0.3px)' },
+  { id: 'gold', label: 'Oro Solar', css: 'sepia(0.22) saturate(1.4) brightness(1.05)' },
+  { id: 'mystic', label: 'Amatista', css: 'hue-rotate(15deg) saturate(1.28) contrast(1.06)' },
+];
 
 export type StudioMode = 'foto' | 'reels' | 'historia' | 'live';
 
@@ -47,6 +56,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [mediaType, setMediaType] = useState<'image' | 'video'>('video');
   const [showPublishForm, setShowPublishForm] = useState(false);
+  const [beautyFilter, setBeautyFilter] = useState<string>('natural');
+  const [showFabricEditor, setShowFabricEditor] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -194,6 +205,12 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     canvas.height = videoEl.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    playShutterSound();
+    const activeCss = BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '';
+    if (activeCss) {
+      ctx.filter = activeCss;
+    }
 
     if (facingMode === 'user') {
       ctx.translate(canvas.width, 0);
@@ -441,6 +458,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               autoPlay
               muted
               playsInline
+              style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
               className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
             />
           ) : (
@@ -622,6 +640,26 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               </div>
             )}
 
+            {/* BEAUTY & AURA FILTERS BAR (MediaPipe / Canvas) */}
+            {studioMode !== 'live' && (
+              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar">
+                {BEAUTY_FILTERS.map((bf) => (
+                  <button
+                    key={bf.id}
+                    type="button"
+                    onClick={() => setBeautyFilter(bf.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap transition-all ${
+                      beautyFilter === bf.id
+                        ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
+                        : 'bg-black/55 text-white/85 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    {bf.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* TIKTOK / INSTAGRAM BOTTOM MODE TABS */}
             <div className="flex items-center justify-center gap-2 bg-black/60 backdrop-blur-md rounded-full p-1.5 border border-white/10">
               {[
@@ -663,13 +701,24 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                   ? `Publicar Foto${selectedFiles.length > 1 ? ` (${selectedFiles.length})` : ''}`
                   : 'Publicar Reel'}
               </h3>
-              <button
-                type="button"
-                onClick={handleDiscardCapture}
-                className="text-xs text-[#E5B54F] font-semibold hover:underline"
-              >
-                Repetir toma
-              </button>
+              <div className="flex items-center gap-3">
+                {mediaType === 'image' && previewUrls.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFabricEditor(true)}
+                    className="text-xs px-3 py-1 rounded-full bg-[#231338] border border-[#E5B54F]/50 text-[#E5B54F] font-bold"
+                  >
+                    ✏️ Editar Foto
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDiscardCapture}
+                  className="text-xs text-[#E5B54F] font-semibold hover:underline"
+                >
+                  Repetir toma
+                </button>
+              </div>
             </div>
 
             {errorMessage && (
@@ -759,6 +808,19 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           </form>
         )}
       </div>
+
+      {showFabricEditor && previewUrls.length > 0 && (
+        <FabricPhotoEditor
+          imageUrl={previewUrls[0]}
+          onCancel={() => setShowFabricEditor(false)}
+          onSaveEdited={(editedFile) => {
+            previewUrls.forEach((u) => URL.revokeObjectURL(u));
+            setSelectedFiles([editedFile]);
+            setPreviewUrls([URL.createObjectURL(editedFile)]);
+            setShowFabricEditor(false);
+          }}
+        />
+      )}
     </div>
   );
 };

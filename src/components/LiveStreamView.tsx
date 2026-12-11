@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { LiveStream, User, Gift, GiftEvent, ChatMessage, TarotistaProfile } from '../types';
 import { getSecureToken } from '../utils/nativeBridge';
+import { PixiCosmicOverlay } from './PixiCosmicOverlay';
+import { LottieGiftPlayer } from './LottieGiftPlayer';
+import { playLiveStartBell, playMysticChime } from '../utils/soundEffects';
 
 const LIVE_ARCANA_DECK = [
   { name: 'XVII · La Estrella', meaning: 'Renovación espiritual, fe, sanación y bendición astral en tu camino ✨' },
@@ -483,6 +486,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       setIsBroadcasting(true);
       setShowGoLiveModal(false);
       onStreamStarted?.(createdStream);
+      playLiveStartBell();
       connectLiveKitRoom(createdStream.id, true);
 
       setChatMessages([
@@ -966,6 +970,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       };
 
       setActiveGiftAnim(giftEvt);
+      playMysticChime();
 
       // Conservar un registro visible en el chat
       setChatMessages(prev => [
@@ -1121,6 +1126,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
             />
           ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0911] via-transparent to-black/60 pointer-events-none" />
+          <PixiCosmicOverlay active={!prefersReducedMotion} burst={Boolean(activeGiftAnim) || flameBurst} />
         </div>
 
         {/* Interactive Drawn Tarot Card Overlay in Center of Live Stream */}
@@ -1139,10 +1145,11 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
           </div>
         )}
 
-      {/* Floating Animated Gift Banner Event */}
+      {/* Floating Animated Gift Banner Event (Lottie + Web Audio) */}
       {activeGiftAnim && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-30 bg-[#5A2D82]/90 backdrop-blur-md border-2 border-[#D4AF37] text-[#F7E7C1] px-5 py-2.5 rounded-full flex items-center gap-3 gold-glow animate-bounce">
-          <span className="material-symbols-outlined text-3xl text-[#D4AF37] filled">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-30 bg-[#5A2D82]/90 backdrop-blur-md border-2 border-[#D4AF37] text-[#F7E7C1] px-4 py-2 rounded-full flex items-center gap-2 gold-glow animate-bounce">
+          <LottieGiftPlayer className="w-10 h-10 shrink-0" />
+          <span className="material-symbols-outlined text-2xl text-[#D4AF37] filled">
             {activeGiftAnim.giftIcon}
           </span>
           <div>
