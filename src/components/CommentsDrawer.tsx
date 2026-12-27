@@ -277,7 +277,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
                 {/* Comentario Raíz */}
                 <div className="flex items-start gap-2.5 group">
                   <img
-                    src={comment.authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100'}
+                    src={comment.authorAvatar || '/avatars/kabaly-spirit.jpg'}
                     alt={comment.authorName}
                     onClick={() => {
                       if (onOpenUserProfile) {
@@ -378,7 +378,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
                     {comment.replies.map((reply) => (
                       <div key={reply.id} className="flex items-start gap-2 group">
                         <img
-                          src={reply.authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100'}
+                          src={reply.authorAvatar || '/avatars/kabaly-spirit.jpg'}
                           alt={reply.authorName}
                           onClick={() => {
                             if (onOpenUserProfile) {

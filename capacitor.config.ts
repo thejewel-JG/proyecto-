@@ -30,7 +30,7 @@ const config: CapacitorConfig = {
       backgroundColor: '#0B0911',
     },
     Keyboard: {
-      resize: 'body',
+      resize: 'body' as any,
       resizeOnFullScreen: true,
     },
     PushNotifications: {

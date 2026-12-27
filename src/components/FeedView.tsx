@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Video, User, TarotistaProfile, Category, StoryGroup } from '../types';
 import { StoriesBar } from './StoriesBar';
-import { CreateStoryModal } from './CreateStoryModal';
+import { CreatePostModal } from './CreatePostModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryViewersModal } from './StoryViewersModal';
 import { CommentsDrawer } from './CommentsDrawer';
 import { SmartVideoPlayer } from './SmartVideoPlayer';
 import { playLikePop } from '../utils/soundEffects';
+import { LiveAvatar } from './LiveAvatar';
+import { useFollow } from '../context/FollowContext';
 
 interface FeedViewProps {
   videos?: Video[];
@@ -202,6 +204,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
     }
   };
 
+  const { isFollowing: isGlobalFollowing, toggleFollow: toggleGlobalFollow } = useFollow();
+
   const handleQuickFollowAuthor = async (authorId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!currentUser) {
@@ -209,11 +213,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       return;
     }
     setFollowedAuthorsMap(prev => ({ ...prev, [authorId]: true }));
-    try {
-      await fetch(`/api/users/${encodeURIComponent(authorId)}/follow`, { method: 'POST' });
-    } catch (err) {
-      console.error(err);
-    }
+    await toggleGlobalFollow(authorId);
   };
 
   const handleSharePost = (post: Video) => {
@@ -234,7 +234,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
     rating: t.totalReviews > 0 ? t.ratingAverage.toFixed(1) : 'Nuevo',
     reviews: t.totalReviews || 0,
     priceEur: t.pricePerMinEur || 1.50,
-    avatar: t.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    avatar: t.avatar || '/avatars/kabaly-spirit.jpg',
     online: t.availability === 'online',
   }));
 
@@ -419,19 +419,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
           {/* RIGHT ACTION RAIL (100% TikTok Layout in KABALY colors) */}
           <div className="absolute right-3 bottom-6 z-20 flex flex-col items-center gap-4">
-            {/* 1. Creator Avatar with '+' Follow Badge */}
+            {/* 1. Creator Avatar with Live Ring / '+' Follow Badge */}
             <div className="relative mb-2">
-              <div
+              <LiveAvatar
+                userId={currentVideo.tarotistaId}
+                src={currentVideo.tarotistaAvatar}
+                alt={currentVideo.tarotistaName}
+                sizeClass="w-12 h-12"
+                badgeSize="xs"
                 onClick={() => onViewTarotistaProfile(currentVideo.tarotistaId)}
-                className="w-12 h-12 rounded-full p-[2px] bg-gradient-to-tr from-[#E5B54F] via-[#FFF4D0] to-[#9D4EDD] cursor-pointer shadow-lg"
-              >
-                <img
-                  src={currentVideo.tarotistaAvatar}
-                  alt={currentVideo.tarotistaName}
-                  className="w-full h-full rounded-full object-cover bg-[#0B0911]"
-                />
-              </div>
-              {!followedAuthorsMap[currentVideo.tarotistaId] && (
+                className="cursor-pointer shadow-lg"
+                imgClassName="bg-[#0B0911] border-2 border-[#E5B54F]"
+              />
+              {!isGlobalFollowing(currentVideo.tarotistaId) && !followedAuthorsMap[currentVideo.tarotistaId] && (
                 <button
                   onClick={(e) => handleQuickFollowAuthor(currentVideo.tarotistaId, e)}
                   className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#E5B54F] text-[#0B0911] flex items-center justify-center text-xs font-extrabold shadow-md hover:scale-110 transition-transform"
@@ -813,13 +813,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   onClick={() => onViewTarotistaProfile(post.tarotistaId)}
                   className="flex items-center gap-2.5 cursor-pointer group"
                 >
-                  <div className="w-10 h-10 rounded-full story-ring p-[2px]">
-                    <img
-                      src={post.tarotistaAvatar}
-                      alt={post.tarotistaName}
-                      className="w-full h-full rounded-full object-cover bg-[#0B0911]"
-                    />
-                  </div>
+                  <LiveAvatar
+                    userId={post.tarotistaId}
+                    src={post.tarotistaAvatar}
+                    alt={post.tarotistaName}
+                    sizeClass="w-10 h-10"
+                    badgeSize="xs"
+                    imgClassName="bg-[#0B0911] border border-[#E5B54F]/40"
+                  />
                   <div>
                     <div className="flex items-center gap-1.5">
                       <h4 className="text-xs font-bold text-[#F7E7C1] group-hover:text-[#E5B54F] transition-colors flex items-center gap-1">
@@ -828,7 +829,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           <span className="material-symbols-outlined text-[14px] text-[#E5B54F] filled">verified</span>
                         )}
                       </h4>
-                      {!followedAuthorsMap[post.tarotistaId] && (
+                      {!isGlobalFollowing(post.tarotistaId) && !followedAuthorsMap[post.tarotistaId] && (
                         <button
                           onClick={(e) => handleQuickFollowAuthor(post.tarotistaId, e)}
                           className="text-[10px] font-bold text-[#E5B54F] hover:underline ml-1"
@@ -1149,13 +1150,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
         />
       )}
 
-      {/* Create Story Modal */}
+      {/* Create Story Modal (Full-screen Immersive Studio) */}
       {showCreateStoryModal && (
-        <CreateStoryModal
+        <CreatePostModal
           isOpen={showCreateStoryModal}
-          currentUser={currentUser}
+          initialMode="historia"
           onClose={() => setShowCreateStoryModal(false)}
-          onCreated={() => {
+          onPostCreated={() => {}}
+          onStoryCreated={() => {
             setShowCreateStoryModal(false);
             fetchStories();
           }}

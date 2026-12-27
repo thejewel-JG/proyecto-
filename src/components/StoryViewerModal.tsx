@@ -240,7 +240,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
             className="flex items-center gap-2 cursor-pointer group"
           >
             <img
-              src={storyGroup.userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100'}
+              src={storyGroup.userAvatar || '/avatars/kabaly-spirit.jpg'}
               alt={storyGroup.userName}
               className="w-8 h-8 rounded-full object-cover border border-[#D4AF37] group-hover:scale-105 transition"
             />

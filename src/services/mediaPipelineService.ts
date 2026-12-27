@@ -43,7 +43,7 @@ print(json.dumps({'safe': len(hits) == 0, 'hits': len(hits)}))
 
   try {
     const sharpMod = await import('sharp');
-    const sharp = sharpMod.default || sharpMod;
+    const sharp = (sharpMod.default || sharpMod) as any;
     const { data, info } = await sharp(filePath)
       .resize(96, 96, { fit: 'inside' })
       .removeAlpha()
@@ -87,7 +87,7 @@ export async function compressImageWithSharp(
 ): Promise<{ filePath: string; filename: string; size: number }> {
   try {
     const sharpMod = await import('sharp');
-    const sharp = sharpMod.default || sharpMod;
+    const sharp = (sharpMod.default || sharpMod) as any;
     const dir = path.dirname(inputPath);
     const base = path.basename(originalFilename, path.extname(originalFilename));
     const outFilename = `${base}_opt.webp`;

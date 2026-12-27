@@ -2,7 +2,17 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Category, Video } from '../types';
 import { getSecureToken } from '../utils/nativeBridge';
 import { FabricPhotoEditor } from './FabricPhotoEditor';
+import { PixiCosmicOverlay } from './PixiCosmicOverlay';
 import { playShutterSound } from '../utils/soundEffects';
+
+const STUDIO_SOUNDS: { id: string; label: string }[] = [
+  { id: 'original', label: 'Audio Original' },
+  { id: '432hz', label: 'Sintonía Cósmica 432Hz' },
+  { id: 'cuencos', label: 'Cuencos Tibetanos 528Hz' },
+  { id: 'astral', label: 'Lluvia Astral Nocturna' },
+];
+
+const QUICK_STICKERS = ['✨', '🌙', '🔮', '🪐', '🕯️', '💫', '🦋', '🧿'];
 
 const BEAUTY_FILTERS: { id: string; label: string; css: string }[] = [
   { id: 'natural', label: 'Natural', css: '' },
@@ -58,6 +68,17 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [showPublishForm, setShowPublishForm] = useState(false);
   const [beautyFilter, setBeautyFilter] = useState<string>('natural');
   const [showFabricEditor, setShowFabricEditor] = useState(false);
+  const [flashEnabled, setFlashEnabled] = useState(false);
+  const [screenFlash, setScreenFlash] = useState(false);
+  const [framingMode, setFramingMode] = useState<'cover' | 'contain'>('cover');
+  const [effectsActive, setEffectsActive] = useState(false);
+  const [selectedSound, setSelectedSound] = useState(STUDIO_SOUNDS[0]);
+  const [showSoundPicker, setShowSoundPicker] = useState(false);
+  const [showStickerPicker, setShowStickerPicker] = useState(false);
+  const [selectedStickers, setSelectedStickers] = useState<string[]>([]);
+  const [overlayText, setOverlayText] = useState('');
+  const [showTextOverlayInput, setShowTextOverlayInput] = useState(false);
+  const [showPublishDrawer, setShowPublishDrawer] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -212,6 +233,11 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       ctx.filter = activeCss;
     }
 
+    if (flashEnabled) {
+      setScreenFlash(true);
+      setTimeout(() => setScreenFlash(false), 180);
+    }
+
     if (facingMode === 'user') {
       ctx.translate(canvas.width, 0);
       ctx.scale(-1, 1);
@@ -361,7 +387,14 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
       setUploadStatus('saving');
 
+      const extraCaptionParts: string[] = [];
+      if (overlayText.trim()) extraCaptionParts.push(overlayText.trim());
+      if (selectedStickers.length > 0) extraCaptionParts.push(selectedStickers.join(' '));
+      if (selectedSound.id !== 'original') extraCaptionParts.push(`🎵 ${selectedSound.label}`);
+      const extraMeta = extraCaptionParts.join(' · ');
+
       if (studioMode === 'historia') {
+        const finalCaption = [title.trim() || description.trim(), extraMeta].filter(Boolean).join(' — ');
         const storyRes = await fetch('/api/stories', {
           method: 'POST',
           headers: {
@@ -371,7 +404,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           body: JSON.stringify({
             mediaUrl: uploadedUrls[0],
             mediaType: detectedType,
-            caption: title.trim() || description.trim() || undefined,
+            caption: finalCaption || undefined,
           }),
         });
         const storyData = await storyRes.json();
@@ -396,7 +429,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         },
         body: JSON.stringify({
           title: title.trim(),
-          description: description.trim(),
+          description: [description.trim(), extraMeta].filter(Boolean).join('\n'),
           category,
           videoUrl: uploadedUrls[0],
           mediaUrls: uploadedUrls.length > 1 ? uploadedUrls : undefined,
@@ -432,8 +465,21 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     return `${m}:${s}`;
   };
 
+  const handleToggleFlash = async () => {
+    const nextFlash = !flashEnabled;
+    setFlashEnabled(nextFlash);
+    const track = mediaStreamRef.current?.getVideoTracks()?.[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      try {
+        await track.applyConstraints({ advanced: [{ torch: nextFlash } as any] });
+      } catch {
+        // Fallback: screen flash on photo capture if hardware torch is unavailable
+      }
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center sm:p-4">
+    <div className="fixed inset-0 z-[70] w-full h-[100dvh] bg-black overflow-hidden flex flex-col justify-between safe-area-pt safe-area-pb">
       <input
         ref={fileInputRef}
         type="file"
@@ -443,14 +489,31 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         className="hidden"
       />
 
-      <div className="relative w-full h-full sm:max-w-md sm:h-[90vh] sm:rounded-3xl overflow-hidden bg-[#0B0614] border border-[#E5B54F]/35 shadow-2xl flex flex-col justify-between">
-        {/* LIVE CAMERA OR CAPTURED PREVIEW */}
-        <div className="absolute inset-0 z-0 bg-black">
+      {screenFlash && (
+        <div className="fixed inset-0 z-50 bg-white pointer-events-none animate-pulse" />
+      )}
+
+      <div className="relative w-full h-full overflow-hidden bg-[#0B0614] flex flex-col justify-between">
+        {/* LIVE CAMERA OR CAPTURED PREVIEW (100% FULL SCREEN) */}
+        <div className="absolute inset-0 z-0 bg-black flex items-center justify-center">
           {showPublishForm && previewUrls.length > 0 ? (
             mediaType === 'video' ? (
-              <video src={previewUrls[0]} autoPlay loop playsInline controls className="w-full h-full object-cover" />
+              <video
+                src={previewUrls[0]}
+                autoPlay
+                loop
+                playsInline
+                controls={!showPublishDrawer}
+                style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
+                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+              />
             ) : (
-              <img src={previewUrls[0]} alt="Vista previa" className="w-full h-full object-cover" />
+              <img
+                src={previewUrls[0]}
+                alt="Vista previa"
+                style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
+                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+              />
             )
           ) : cameraStream ? (
             <video
@@ -459,7 +522,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               muted
               playsInline
               style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
-              className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
+              className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'} ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#1A0E2E] to-[#0B0614] space-y-4">
@@ -485,22 +548,45 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               </div>
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/80 pointer-events-none" />
+
+          {/* PIXI COSMIC VISUAL EFFECTS OVERLAY */}
+          <PixiCosmicOverlay active={effectsActive} />
+
+          {/* FLOATING TEXT & STICKERS PREVIEW LAYER */}
+          {(overlayText || selectedStickers.length > 0) && (
+            <div className="absolute inset-0 z-10 pointer-events-none flex flex-col items-center justify-center gap-3 p-6">
+              {selectedStickers.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2 text-4xl drop-shadow-lg">
+                  {selectedStickers.map((st, idx) => (
+                    <span key={`${st}-${idx}`}>{st}</span>
+                  ))}
+                </div>
+              )}
+              {overlayText && (
+                <div className="px-4 py-2 rounded-2xl bg-black/55 backdrop-blur-md border border-[#E5B54F]/40 text-white font-cinzel text-lg font-bold text-center shadow-2xl max-w-[85%]">
+                  {overlayText}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/75 pointer-events-none" />
         </div>
 
-        {/* TOP BAR (Close, Recording Timer / Mode Pill, Flip Camera) */}
-        <div className="relative z-20 flex items-center justify-between px-4 pt-4">
+        {/* TOP BAR (Close, Recording Timer / Mode Pill + Sound Pill, Framing & Flip) */}
+        <div className="relative z-20 flex items-center justify-between px-4 pt-3 gap-2">
           <button
             type="button"
             onClick={() => {
               if (showPublishForm) {
+                setShowPublishDrawer(false);
                 handleDiscardCapture();
               } else {
                 stopCamera();
                 onClose();
               }
             }}
-            className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F]"
+            className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F] shrink-0"
             title={showPublishForm ? 'Volver a la cámara' : 'Cerrar'}
           >
             <span className="material-symbols-outlined text-xl">
@@ -514,28 +600,178 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               <span>REC {formatTimer(recordSeconds)}</span>
             </div>
           ) : (
-            <div className="px-3.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-[#E5B54F]/40 text-[#F7E7C1] text-[11px] font-bold tracking-wider uppercase">
-              {studioMode === 'foto' && '📸 Publicación Foto'}
-              {studioMode === 'reels' && '🎬 Crear Reel'}
-              {studioMode === 'historia' && '✨ Historia 24h'}
-              {studioMode === 'live' && '🔴 Estudio LIVE'}
-            </div>
-          )}
-
-          {!showPublishForm ? (
             <button
               type="button"
-              onClick={handleFlipCamera}
-              className="px-3 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center gap-1.5 hover:border-[#E5B54F] text-xs font-bold"
-              title="Cambiar cámara Selfie / Trasera"
+              onClick={() => setShowSoundPicker((v) => !v)}
+              className="px-3.5 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-[#E5B54F]/40 text-[#F7E7C1] text-[11px] font-bold tracking-wide flex items-center gap-1.5 max-w-[55vw] truncate"
+              title="Seleccionar música o sonido"
             >
-              <span className="material-symbols-outlined text-lg text-[#E5B54F]">flip_camera_ios</span>
-              <span>{facingMode === 'user' ? 'Selfie' : 'Trasera'}</span>
+              <span className="material-symbols-outlined text-sm text-[#E5B54F]">music_note</span>
+              <span className="truncate">{selectedSound.label}</span>
             </button>
-          ) : (
-            <div className="w-10" />
+          )}
+
+          <button
+            type="button"
+            onClick={() => setFramingMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+            className="px-2.5 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center gap-1 hover:border-[#E5B54F] text-[11px] font-bold shrink-0"
+            title="Ajustar encuadre sin deformar"
+          >
+            <span className="material-symbols-outlined text-base text-[#E5B54F]">
+              {framingMode === 'cover' ? 'fit_screen' : 'fullscreen'}
+            </span>
+            <span className="hidden sm:inline">{framingMode === 'cover' ? 'Llenar' : 'Encajar'}</span>
+          </button>
+        </div>
+
+        {/* FLOATING RIGHT SIDE STUDIO TOOLBAR (Flash, Flip, Effects, Text, Stickers, Editor) */}
+        <div className="absolute right-3 top-20 z-20 flex flex-col items-center gap-2.5">
+          {!showPublishForm && (
+            <>
+              <button
+                type="button"
+                onClick={handleFlipCamera}
+                className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center hover:border-[#E5B54F]"
+                title="Cambiar cámara Selfie / Trasera"
+              >
+                <span className="material-symbols-outlined text-lg text-[#E5B54F]">flip_camera_ios</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFlash}
+                className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+                  flashEnabled ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
+                }`}
+                title="Flash"
+              >
+                <span className="material-symbols-outlined text-lg">
+                  {flashEnabled ? 'flash_on' : 'flash_off'}
+                </span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setEffectsActive((v) => !v)}
+            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+              effectsActive ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
+            }`}
+            title="Efectos Cósmicos"
+          >
+            <span className="material-symbols-outlined text-lg">auto_awesome</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTextOverlayInput((v) => !v)}
+            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+              overlayText ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
+            }`}
+            title="Añadir Texto"
+          >
+            <span className="material-symbols-outlined text-lg">title</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowStickerPicker((v) => !v)}
+            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+              selectedStickers.length > 0 ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
+            }`}
+            title="Stickers"
+          >
+            <span className="material-symbols-outlined text-lg">sentiment_satisfied</span>
+          </button>
+
+          {showPublishForm && mediaType === 'image' && previewUrls.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowFabricEditor(true)}
+              className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-[#E5B54F]/50 text-[#E5B54F] flex items-center justify-center"
+              title="Editor Avanzado (Dibujo, Stickers, Texto)"
+            >
+              <span className="material-symbols-outlined text-lg">brush</span>
+            </button>
           )}
         </div>
+
+        {/* FLOATING SOUND PICKER */}
+        {showSoundPicker && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-sm bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 space-y-2 shadow-2xl">
+            <div className="flex items-center justify-between text-xs font-bold text-[#F7E7C1]">
+              <span>🎵 Música y Frecuencias</span>
+              <button type="button" onClick={() => setShowSoundPicker(false)} className="text-[#E5B54F]">Cerrar</button>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {STUDIO_SOUNDS.map((snd) => (
+                <button
+                  key={snd.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSound(snd);
+                    setShowSoundPicker(false);
+                  }}
+                  className={`text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between ${
+                    selectedSound.id === snd.id
+                      ? 'bg-[#E5B54F] text-[#0B0911]'
+                      : 'bg-white/5 text-white hover:bg-white/10'
+                  }`}
+                >
+                  <span>{snd.label}</span>
+                  {selectedSound.id === snd.id && <span className="material-symbols-outlined text-sm">check</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* FLOATING STICKER PICKER */}
+        {showStickerPicker && (
+          <div className="absolute right-16 top-44 z-30 bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 shadow-2xl space-y-2">
+            <div className="flex items-center justify-between gap-4 text-[11px] font-bold text-[#F7E7C1]">
+              <span>Stickers</span>
+              {selectedStickers.length > 0 && (
+                <button type="button" onClick={() => setSelectedStickers([])} className="text-red-300">Limpiar</button>
+              )}
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {QUICK_STICKERS.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setSelectedStickers((prev) => [...prev.slice(-5), st]);
+                    setShowStickerPicker(false);
+                  }}
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#E5B54F]/30 text-xl flex items-center justify-center"
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* FLOATING TEXT OVERLAY INPUT */}
+        {showTextOverlayInput && (
+          <div className="absolute top-28 left-1/2 -translate-x-1/2 z-30 w-[88%] max-w-sm bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 flex items-center gap-2 shadow-2xl">
+            <input
+              type="text"
+              value={overlayText}
+              onChange={(e) => setOverlayText(e.target.value)}
+              placeholder="Escribe texto sobre tu escena..."
+              className="flex-1 bg-black/40 border border-white/20 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#E5B54F]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowTextOverlayInput(false)}
+              className="px-3 py-1.5 rounded-xl bg-[#E5B54F] text-[#0B0911] text-xs font-bold"
+            >
+              OK
+            </button>
+          </div>
+        )}
 
         {/* BOTTOM CONTROLS: EITHER CAMERA CAPTURE + MODE TABS, OR PUBLISH SHEET */}
         {!showPublishForm ? (
@@ -687,11 +923,47 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               ))}
             </div>
           </div>
+        ) : !showPublishDrawer ? (
+          /* FULL-SCREEN PREVIEW FLOATING ACTION BAR BEFORE PUBLISH */
+          <div className="relative z-20 px-4 pb-6 flex flex-col gap-3">
+            <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar">
+              {BEAUTY_FILTERS.map((bf) => (
+                <button
+                  key={bf.id}
+                  type="button"
+                  onClick={() => setBeautyFilter(bf.id)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap transition-all ${
+                    beautyFilter === bf.id
+                      ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
+                      : 'bg-black/55 text-white/85 border-white/15 hover:border-white/40'
+                  }`}
+                >
+                  {bf.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleDiscardCapture}
+                className="px-4 py-3 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white text-xs font-bold"
+              >
+                Repetir toma
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPublishDrawer(true)}
+                className="gold-gradient-btn flex-1 py-3 rounded-full text-xs font-extrabold uppercase tracking-wider shadow-xl"
+              >
+                Siguiente · Publicar ✦
+              </button>
+            </div>
+          </div>
         ) : (
           /* PUBLISH SHEET OVER CAPTURED MEDIA */
           <form
             onSubmit={handlePublish}
-            className="relative z-20 bg-[#140B22]/95 backdrop-blur-xl border-t border-[#E5B54F]/40 rounded-t-3xl p-5 space-y-3 max-h-[65vh] overflow-y-auto"
+            className="relative z-20 bg-[#140B22]/95 backdrop-blur-xl border-t border-[#E5B54F]/40 rounded-t-3xl p-5 space-y-3 max-h-[65dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-cinzel text-sm font-bold text-[#F7E7C1]">
@@ -702,18 +974,19 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                   : 'Publicar Reel'}
               </h3>
               <div className="flex items-center gap-3">
-                {mediaType === 'image' && previewUrls.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowFabricEditor(true)}
-                    className="text-xs px-3 py-1 rounded-full bg-[#231338] border border-[#E5B54F]/50 text-[#E5B54F] font-bold"
-                  >
-                    ✏️ Editar Foto
-                  </button>
-                )}
                 <button
                   type="button"
-                  onClick={handleDiscardCapture}
+                  onClick={() => setShowPublishDrawer(false)}
+                  className="text-xs text-white/80 hover:text-white"
+                >
+                  Ver pantalla completa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPublishDrawer(false);
+                    handleDiscardCapture();
+                  }}
                   className="text-xs text-[#E5B54F] font-semibold hover:underline"
                 >
                   Repetir toma

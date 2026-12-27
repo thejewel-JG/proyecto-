@@ -1481,6 +1481,89 @@ export async function runMigrations(db: IDatabase): Promise<void> {
     `, ['012_purge_leftover_test_users', new Date().toISOString()]);
     console.log('[Database] Migración 012_purge_leftover_test_users completada.');
   }
+
+  // Migración 013: Sistema de Reacciones «Aura» (Tap Tap) y Likes independientes en Directos
+  if (!appliedSet.has('013_live_aura_and_likes')) {
+    console.log('[Database] Aplicando migración: 013_live_aura_and_likes...');
+    const addStreamColSafe = async (colDef: string) => {
+      try {
+        await db.run(`ALTER TABLE live_streams ADD COLUMN ${colDef}`);
+      } catch {
+        // Columna ya existente
+      }
+    };
+    await addStreamColSafe('aura_count INT NOT NULL DEFAULT 0');
+    await addStreamColSafe('likes_count INT NOT NULL DEFAULT 0');
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_likes (
+        stream_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (stream_id, user_id)
+      )
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_aura_stats (
+        stream_id VARCHAR(64) NOT NULL,
+        sender_id VARCHAR(64) NOT NULL,
+        host_id VARCHAR(64) NOT NULL,
+        count INT NOT NULL DEFAULT 0,
+        updated_at DATETIME NOT NULL,
+        PRIMARY KEY (stream_id, sender_id)
+      )
+    `);
+
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ['013_live_aura_and_likes', new Date().toISOString()]
+    );
+    console.log('[Database] Migración 013_live_aura_and_likes completada.');
+  }
+
+  // Migración 014: Género de usuario y reemplazo de foto legacy masculina por mascotas Kabaly
+  if (!appliedSet.has('014_user_gender_and_mascots')) {
+    console.log('[Database] Aplicando migración: 014_user_gender_and_mascots...');
+    try {
+      await db.run(`ALTER TABLE users ADD COLUMN gender VARCHAR(32) DEFAULT 'unspecified'`);
+    } catch {
+      // Columna ya existente
+    }
+
+    const legacyLike = '%photo-1535713875002-d1d0cf377fde%';
+    const safeUpdate = async (sql: string, params: any[]) => {
+      try {
+        await db.run(sql, params);
+      } catch {}
+    };
+    await safeUpdate(
+      `UPDATE users SET avatar = '/avatars/kabaly-spirit.jpg' WHERE avatar IS NULL OR avatar = '' OR avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE tarotista_profiles SET avatar = '/avatars/kabaly-spirit.jpg' WHERE avatar IS NULL OR avatar = '' OR avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE live_streams SET tarotista_avatar = '/avatars/kabaly-spirit.jpg' WHERE tarotista_avatar IS NULL OR tarotista_avatar = '' OR tarotista_avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE videos SET tarotista_avatar = '/avatars/kabaly-spirit.jpg' WHERE tarotista_avatar IS NULL OR tarotista_avatar = '' OR tarotista_avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE stories SET user_avatar = '/avatars/kabaly-spirit.jpg' WHERE user_avatar IS NULL OR user_avatar = '' OR user_avatar LIKE ?`,
+      [legacyLike]
+    );
+
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ['014_user_gender_and_mascots', new Date().toISOString()]
+    );
+    console.log('[Database] Migración 014_user_gender_and_mascots completada.');
+  }
 }
 
 

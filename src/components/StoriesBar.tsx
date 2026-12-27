@@ -1,5 +1,6 @@
 import React from 'react';
 import { StoryGroup, TarotistaProfile, User } from '../types';
+import { LiveAvatar } from './LiveAvatar';
 
 interface StoriesBarProps {
   storyGroups: StoryGroup[];
@@ -47,7 +48,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
             }`}
           >
             <img
-              src={currentUser?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150'}
+              src={currentUser?.avatar || '/avatars/kabaly-spirit.jpg'}
               alt={currentUser?.name || 'Tu Aura'}
               className="w-12 h-12 object-cover rounded-full bg-[#1A1026] border border-[#0B0911]"
             />
@@ -77,19 +78,14 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           onClick={() => onSelectStoryGroup(group)}
           className="flex flex-col items-center flex-shrink-0 cursor-pointer group"
         >
-          <div
-            className={`w-13 h-13 rounded-full transition-transform group-hover:scale-105 p-[2px] ${
-              group.hasUnseen
-                ? 'story-ring shadow-[0_0_12px_rgba(212,175,55,0.35)]'
-                : 'border border-[#D4AF37]/25 opacity-65'
-            }`}
-          >
-            <img
-              src={group.userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150'}
-              alt={group.userName}
-              className="w-12 h-12 object-cover rounded-full bg-[#1A1026] border border-[#0B0911]"
-            />
-          </div>
+          <LiveAvatar
+            userId={group.userId}
+            src={group.userAvatar || '/avatars/kabaly-spirit.jpg'}
+            alt={group.userName}
+            sizeClass="w-12 h-12"
+            badgeSize="xs"
+            imgClassName={`bg-[#1A1026] border ${group.hasUnseen ? 'border-[#E5B54F]' : 'border-[#D4AF37]/25 opacity-75'}`}
+          />
           <span className="text-[10px] text-[#F7E7C1]/75 mt-1 font-medium truncate max-w-[60px] text-center group-hover:text-[#D4AF37] transition-colors">
             {group.userName}
           </span>

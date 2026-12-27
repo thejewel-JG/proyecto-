@@ -28,7 +28,7 @@ function mapVideoRow(r: any): Video {
     tarotistaId: r.tarotista_id,
     authorId: r.tarotista_id,
     tarotistaName: r.tarotista_name,
-    tarotistaAvatar: r.tarotista_avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    tarotistaAvatar: r.tarotista_avatar || '/avatars/kabaly-spirit.jpg',
     isVerified: !!r.is_verified,
     title: r.title,
     videoUrl: r.video_url,
@@ -221,7 +221,7 @@ export async function createPost(params: CreatePostParams): Promise<{ post: Vide
     id,
     params.authorId,
     params.authorName,
-    params.authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    params.authorAvatar || '/avatars/kabaly-spirit.jpg',
     params.isVerified ? 1 : 0,
     params.title,
     params.videoUrl,
@@ -646,7 +646,7 @@ export async function createComment(params: {
     params.videoId,
     params.authorId,
     params.authorName,
-    params.authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    params.authorAvatar || '/avatars/kabaly-spirit.jpg',
     finalParentId,
     cleanContent,
     now,
@@ -828,26 +828,40 @@ export async function deleteComment(commentId: string, userId: string, isAdmin: 
 }
 
 // 3. Seguir y Dejar de Seguir (Follows)
-export async function followUser(followerId: string, followingId: string): Promise<{ isFollowing: boolean; followersCount: number; followingCount: number }> {
-  if (followerId === followingId) {
-    throw { status: 400, message: 'No puedes seguirte a ti mismo en KABALY.' };
-  }
-
+export async function followUser(
+  followerId: string,
+  rawFollowingId: string
+): Promise<{ targetUserId: string; isFollowing: boolean; followersCount: number; followingCount: number; actorFollowingCount: number }> {
   const db = await getDb();
-  const targetUser = await db.get<any>('SELECT id FROM users WHERE id = ?', [followingId]);
+  let followingId = rawFollowingId;
+  let targetUser = await db.get<any>('SELECT id FROM users WHERE id = ?', [followingId]);
+  if (!targetUser) {
+    const profileRow = await db.get<any>('SELECT user_id FROM tarotista_profiles WHERE id = ?', [rawFollowingId]);
+    if (profileRow?.user_id) {
+      followingId = profileRow.user_id;
+      targetUser = await db.get<any>('SELECT id FROM users WHERE id = ?', [followingId]);
+    }
+  }
   if (!targetUser) {
     throw { status: 404, message: 'Usuario no encontrado.' };
+  }
+  if (followerId === followingId) {
+    throw { status: 400, message: 'No puedes seguirte a ti mismo en KABALY.' };
   }
 
   const existing = await db.get<any>('SELECT id FROM follows WHERE follower_id = ? AND following_id = ?', [followerId, followingId]);
   if (!existing) {
     const followId = `flw_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await db.run('INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)', [
-      followId,
-      followerId,
-      followingId,
-      new Date().toISOString(),
-    ]);
+    try {
+      await db.run('INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)', [
+        followId,
+        followerId,
+        followingId,
+        new Date().toISOString(),
+      ]);
+    } catch {
+      // Si hubo inserción concurrente duplicada, ignorar silenciosamente
+    }
 
     const actor = await db.get<any>('SELECT name, avatar FROM users WHERE id = ?', [followerId]);
     if (actor) {
@@ -863,32 +877,62 @@ export async function followUser(followerId: string, followingId: string): Promi
     }
   }
 
-  const rel = await getUserRelationship(followingId, followerId);
+  const [rel, actorFollowingRow] = await Promise.all([
+    getUserRelationship(followingId, followerId),
+    db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?', [followerId]),
+  ]);
   await db.run('UPDATE tarotista_profiles SET followers_count = ? WHERE user_id = ? OR id = ?', [
     rel.followersCount,
     followingId,
     followingId,
   ]);
 
-  return rel;
+  return {
+    targetUserId: followingId,
+    ...rel,
+    actorFollowingCount: actorFollowingRow ? Number(actorFollowingRow.cnt) : 0,
+  };
 }
 
-export async function unfollowUser(followerId: string, followingId: string): Promise<{ isFollowing: boolean; followersCount: number; followingCount: number }> {
+export async function unfollowUser(
+  followerId: string,
+  rawFollowingId: string
+): Promise<{ targetUserId: string; isFollowing: boolean; followersCount: number; followingCount: number; actorFollowingCount: number }> {
   const db = await getDb();
+  let followingId = rawFollowingId;
+  const userRow = await db.get<any>('SELECT id FROM users WHERE id = ?', [followingId]);
+  if (!userRow) {
+    const profileRow = await db.get<any>('SELECT user_id FROM tarotista_profiles WHERE id = ?', [rawFollowingId]);
+    if (profileRow?.user_id) followingId = profileRow.user_id;
+  }
+
   await db.run('DELETE FROM follows WHERE follower_id = ? AND following_id = ?', [followerId, followingId]);
 
-  const rel = await getUserRelationship(followingId, followerId);
+  const [rel, actorFollowingRow] = await Promise.all([
+    getUserRelationship(followingId, followerId),
+    db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?', [followerId]),
+  ]);
   await db.run('UPDATE tarotista_profiles SET followers_count = ? WHERE user_id = ? OR id = ?', [
     rel.followersCount,
     followingId,
     followingId,
   ]);
 
-  return rel;
+  return {
+    targetUserId: followingId,
+    ...rel,
+    actorFollowingCount: actorFollowingRow ? Number(actorFollowingRow.cnt) : 0,
+  };
 }
 
-export async function getUserRelationship(targetUserId: string, currentUserId?: string): Promise<{ isFollowing: boolean; followersCount: number; followingCount: number }> {
+export async function getUserRelationship(rawTargetUserId: string, currentUserId?: string): Promise<{ isFollowing: boolean; followersCount: number; followingCount: number }> {
   const db = await getDb();
+  let targetUserId = rawTargetUserId;
+  const userExists = await db.get<any>('SELECT id FROM users WHERE id = ?', [targetUserId]);
+  if (!userExists) {
+    const profileRow = await db.get<any>('SELECT user_id FROM tarotista_profiles WHERE id = ?', [rawTargetUserId]);
+    if (profileRow?.user_id) targetUserId = profileRow.user_id;
+  }
   const [followersRow, followingRow, isFollowingRow] = await Promise.all([
     db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM follows WHERE following_id = ?', [targetUserId]),
     db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?', [targetUserId]),
@@ -1030,7 +1074,7 @@ export async function createStory(params: {
     storyId,
     params.userId,
     params.userName,
-    params.userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    params.userAvatar || '/avatars/kabaly-spirit.jpg',
     params.mediaUrl,
     params.mediaType,
     params.caption?.trim() || null,
@@ -1179,7 +1223,7 @@ export async function recordStoryView(storyId: string, userId: string, userName:
       storyId,
       userId,
       userName,
-      userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+      userAvatar || '/avatars/kabaly-spirit.jpg',
       now,
     ]);
   }
@@ -1845,7 +1889,7 @@ export async function createNotification(params: {
       params.userId,
       params.actorId,
       params.actorName,
-      params.actorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+      params.actorAvatar || '/avatars/kabaly-spirit.jpg',
       params.type,
       params.referenceId || null,
       params.message,
@@ -1872,7 +1916,7 @@ export async function getUserNotifications(userId: string, limit = 40): Promise<
     userId: r.user_id,
     actorId: r.actor_id,
     actorName: r.actor_name,
-    actorAvatar: r.actor_avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    actorAvatar: r.actor_avatar || '/avatars/kabaly-spirit.jpg',
     type: r.type,
     referenceId: r.reference_id || undefined,
     message: r.message,
@@ -2056,7 +2100,7 @@ export async function getPublicUserProfile(targetIdentifier: string, currentUser
     name: displayName,
     handle: userRow?.handle || defaultHandle,
     role: userRow?.role || 'tarotista',
-    avatar: userRow?.avatar || tarRow?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    avatar: userRow?.avatar || tarRow?.avatar || '/avatars/kabaly-spirit.jpg',
     coverImage: userRow?.cover_image || tarRow?.banner || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200',
     bio: userRow?.bio || tarRow?.bio || 'Viajero astral en KABALY ✨',
     sunSign: userRow?.sun_sign || undefined,
@@ -2122,7 +2166,7 @@ export async function applyForTarotistaKyc(userId: string, params: {
         profileId,
         userId,
         safeProfName,
-        user.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+        user.avatar || '/avatars/kabaly-spirit.jpg',
         user.cover_image || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200',
         JSON.stringify(safeSpecs),
         safeBio,
@@ -2202,7 +2246,7 @@ export async function searchSocialNetwork(query: string, currentUserId?: string)
     users: userRows.map((r: any) => ({
       id: r.id,
       name: r.name,
-      avatar: r.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+      avatar: r.avatar || '/avatars/kabaly-spirit.jpg',
       role: r.role,
       handle: r.handle || `@${r.name.toLowerCase().replace(/\s+/g, '_')}`,
     })),

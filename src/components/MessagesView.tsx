@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Conversation, User } from '../types';
 import { ChatWindow } from './ChatWindow';
+import { LiveAvatar } from './LiveAvatar';
 
 interface MessagesViewProps {
   currentUser: User;
@@ -174,10 +175,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                   }`}
                 >
                   <div className="relative flex-shrink-0">
-                    <img
-                      src={other.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200'}
+                    <LiveAvatar
+                      userId={other.id}
+                      src={other.avatar || '/avatars/kabaly-spirit.jpg'}
                       alt={other.name}
-                      className="w-12 h-12 rounded-full object-cover border border-[#D4AF37]/30"
+                      sizeClass="w-12 h-12"
+                      badgeSize="xs"
+                      imgClassName="border border-[#D4AF37]/30"
                     />
                     {other.isVerified && (
                       <span className="material-symbols-outlined text-xs text-[#D4AF37] filled absolute -bottom-0.5 -right-0.5 bg-[#0B0911] rounded-full">

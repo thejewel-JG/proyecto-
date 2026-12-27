@@ -75,7 +75,7 @@ export const StoryViewersModal: React.FC<StoryViewersModalProps> = ({
               <div key={idx} className="flex items-center justify-between gap-2 p-1.5 rounded-xl hover:bg-[#5A2D82]/20 transition-colors">
                 <div className="flex items-center gap-2 min-w-0">
                   <img
-                    src={viewer.userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=80'}
+                    src={viewer.userAvatar || '/avatars/kabaly-spirit.jpg'}
                     alt={viewer.userName}
                     className="w-7 h-7 rounded-full object-cover border border-[#D4AF37]/40 flex-shrink-0"
                   />

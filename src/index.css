@@ -133,17 +133,35 @@
 }
 
 /* ==========================================================================
-   MODO DÍA (LUZ SOLAR & MARFIL SAGRADO) vs MODO NOCHE (COSMOS PÚRPURA)
+   SISTEMA CENTRALIZADO DE VARIABLES DE DISEÑO KABALY (WCAG AA)
+   ========================================================================== */
+:root {
+  --kabaly-bg: #FAF7F2;
+  --kabaly-surface: #FFFFFF;
+  --kabaly-purple: #7854A3;
+  --kabaly-lavender: #EDE4F7;
+  --kabaly-gold: #A17B32;
+  --kabaly-text: #30233E;
+  --kabaly-text-muted: #665C70;
+  --kabaly-on-purple: #FFFFFF;
+}
+
+/* ==========================================================================
+   MODO DÍA (IDENTIDAD LUMINOSA KABALY) vs MODO NOCHE (COSMOS PÚRPURA)
    ========================================================================== */
 html.theme-day body,
 html.theme-day .bg-\[\#0B0911\],
 html.theme-day .bg-\[\#08040E\],
-html.theme-day .bg-\[\#08040F\] {
-  background-color: #FAF6EE !important;
-  color: #1E1132 !important;
+html.theme-day .bg-\[\#08040F\],
+html.theme-day .bg-\[\#0D0618\] {
+  background-color: var(--kabaly-bg) !important;
+  color: var(--kabaly-text) !important;
 }
 
 html.theme-day .bg-\[\#0E071A\],
+html.theme-day .bg-\[\#0F0819\],
+html.theme-day .bg-\[\#110820\],
+html.theme-day .bg-\[\#12091E\],
 html.theme-day .bg-\[\#120B1D\],
 html.theme-day .bg-\[\#120E1C\],
 html.theme-day .bg-\[\#120E1C\]\/60,
@@ -164,6 +182,7 @@ html.theme-day .bg-\[\#160B24\]\/85,
 html.theme-day .bg-\[\#160B24\]\/90,
 html.theme-day .bg-\[\#180E28\],
 html.theme-day .bg-\[\#1A0E2E\],
+html.theme-day .bg-\[\#1A0E2E\]\/90,
 html.theme-day .bg-\[\#1A0F2B\]\/80,
 html.theme-day .bg-\[\#1A1026\],
 html.theme-day .bg-\[\#1A1026\]\/40,
@@ -171,22 +190,25 @@ html.theme-day .bg-\[\#1A1026\]\/80,
 html.theme-day .bg-\[\#1A1026\]\/90,
 html.theme-day .bg-\[\#0B0911\]\/50,
 html.theme-day .bg-\[\#0B0911\]\/60,
+html.theme-day .bg-\[\#0B0911\]\/80,
+html.theme-day .bg-\[\#0B0911\]\/85,
 html.theme-day .bg-\[\#0B0911\]\/90,
 html.theme-day .bg-\[\#0B0911\]\/95,
 html.theme-day .mystic-card,
 html.theme-day .glass-card,
-html.theme-day .glass-card-interactive {
-  background-color: #FFFDF8 !important;
+html.theme-day .glass-card-interactive,
+html.theme-day .kabaly-light-surface {
+  background-color: var(--kabaly-surface) !important;
   background-image: none !important;
-  color: #1E1132 !important;
-  border-color: rgba(196, 144, 30, 0.38) !important;
-  box-shadow: 0 8px 28px rgba(145, 108, 25, 0.1) !important;
+  color: var(--kabaly-text) !important;
+  border-color: rgba(120, 84, 163, 0.22) !important;
+  box-shadow: 0 6px 24px rgba(48, 35, 62, 0.07) !important;
 }
 
 html.theme-day header,
 html.theme-day nav {
-  background-color: rgba(250, 246, 238, 0.96) !important;
-  border-color: rgba(196, 144, 30, 0.32) !important;
+  background-color: rgba(250, 247, 242, 0.96) !important;
+  border-color: rgba(120, 84, 163, 0.2) !important;
 }
 
 html.theme-day .bg-\[\#1C102E\],
@@ -202,9 +224,15 @@ html.theme-day .bg-\[\#2E1B47\]\/50,
 html.theme-day .bg-\[\#2E1B47\]\/60,
 html.theme-day .bg-\[\#2E1B47\]\/80,
 html.theme-day .mystic-input {
-  background-color: #F3ECE0 !important;
-  color: #1E1132 !important;
-  border-color: rgba(196, 144, 30, 0.4) !important;
+  background-color: var(--kabaly-lavender) !important;
+  color: var(--kabaly-text) !important;
+  border-color: rgba(120, 84, 163, 0.28) !important;
+}
+
+html.theme-day input::placeholder,
+html.theme-day textarea::placeholder {
+  color: var(--kabaly-text-muted) !important;
+  opacity: 0.85;
 }
 
 html.theme-day .text-\[\#F7E7C1\],
@@ -213,7 +241,7 @@ html.theme-day .text-\[\#D8CEF0\]\/80,
 html.theme-day .text-\[\#D8CEF0\]\/85,
 html.theme-day .text-\[\#D8CEF0\]\/90,
 html.theme-day .text-\[\#E2D9F3\] {
-  color: #1E1132 !important;
+  color: var(--kabaly-text) !important;
 }
 
 html.theme-day .text-\[\#A09BAE\],
@@ -223,29 +251,99 @@ html.theme-day .text-\[\#F7E7C1\]\/55,
 html.theme-day .text-\[\#F7E7C1\]\/80,
 html.theme-day .text-\[\#F7E7C1\]\/85,
 html.theme-day .text-\[\#F7E7C1\]\/90 {
-  color: #4B3C63 !important;
+  color: var(--kabaly-text-muted) !important;
 }
 
 html.theme-day .text-\[\#E5B54F\],
 html.theme-day .text-\[\#D4AF37\] {
-  color: #9E6B08 !important;
+  color: var(--kabaly-gold) !important;
 }
 
-/* Mantener contraste alto en tarjetas con fondo púrpura intenso (como saldo del monedero) */
+/* Botones morados: siempre fondo #7854A3 y texto #FFFFFF con alto contraste WCAG AA */
+html.theme-day .bg-\[\#5A2D82\],
+html.theme-day .bg-\[\#7854A3\],
+html.theme-day .kabaly-purple-btn,
+html.theme-day button[class*="from-[#5A2D82]"],
+html.theme-day button[class*="from-[#7854A3]"] {
+  background-color: var(--kabaly-purple) !important;
+  background-image: none !important;
+  color: var(--kabaly-on-purple) !important;
+  border-color: var(--kabaly-purple) !important;
+}
+
+html.theme-day .bg-\[\#5A2D82\] *,
+html.theme-day .bg-\[\#7854A3\] *,
+html.theme-day .kabaly-purple-btn *,
+html.theme-day button[class*="from-[#5A2D82]"] *,
+html.theme-day button[class*="from-[#7854A3]"] * {
+  color: var(--kabaly-on-purple) !important;
+}
+
+/* Tarjeta hero de Monedero: violeta elegante #7854A3 con texto blanco nítido */
 html.theme-day .wallet-hero-card {
-  background: linear-gradient(135deg, #2E1B47 0%, #1F1033 100%) !important;
-  color: #FFFDF8 !important;
+  background: linear-gradient(135deg, #7854A3 0%, #5F3E87 100%) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(120, 84, 163, 0.4) !important;
 }
 html.theme-day .wallet-hero-card .text-\[\#F7E7C1\],
-html.theme-day .wallet-hero-card .text-\[\#A7A7A7\] {
-  color: #F7E7C1 !important;
+html.theme-day .wallet-hero-card .text-\[\#A7A7A7\],
+html.theme-day .wallet-hero-card .text-\[\#A09BAE\] {
+  color: #FFFFFF !important;
 }
 html.theme-day .wallet-hero-card .text-\[\#D4AF37\],
 html.theme-day .wallet-hero-card .text-\[\#E5B54F\] {
-  color: #FFD670 !important;
+  color: #FDE68A !important;
 }
 html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/60 {
-  background-color: rgba(11, 9, 17, 0.45) !important;
+  background-color: rgba(48, 35, 62, 0.28) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+/* Tarjetas KPI y Creator Studio (Insights) en Modo Día */
+html.theme-day .kabaly-kpi-card,
+html.theme-day .bg-\[\#0B0911\]\/70,
+html.theme-day .bg-\[\#0B0911\]\/80 {
+  background-color: var(--kabaly-lavender) !important;
+  color: var(--kabaly-text) !important;
+  border-color: rgba(120, 84, 163, 0.22) !important;
+}
+
+html.theme-day div[class*="from-[#1A1026]"] {
+  background-color: var(--kabaly-surface) !important;
+  background-image: none !important;
+  color: var(--kabaly-text) !important;
+  border-color: rgba(120, 84, 163, 0.22) !important;
+}
+
+/* Proteger HUD flotante sobre vídeo en Directos a pantalla completa */
+html.theme-day .live-immersive-hud {
+  background-color: transparent !important;
+  background-image: linear-gradient(to top, rgba(11, 9, 17, 0.85), rgba(11, 9, 17, 0.45), transparent) !important;
+  border-color: transparent !important;
+}
+html.theme-day .live-immersive-hud.live-immersive-header {
+  background-image: linear-gradient(to bottom, rgba(11, 9, 17, 0.72), transparent) !important;
+}
+html.theme-day .live-immersive-hud .glass-card {
+  background-color: rgba(17, 10, 28, 0.72) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+html.theme-day .live-immersive-hud .glass-card .text-\[\#F7E7C1\],
+html.theme-day .live-immersive-hud .glass-card span {
+  color: #FFFFFF !important;
+}
+html.theme-day .live-immersive-hud .glass-card .text-\[\#D4AF37\],
+html.theme-day .live-immersive-hud .glass-card .text-\[\#E5B54F\] {
+  color: #FDE68A !important;
+}
+html.theme-day .live-immersive-hud input {
+  background-color: rgba(17, 10, 28, 0.78) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+}
+html.theme-day .live-immersive-hud input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
 }
 
 .safe-area-pt {
@@ -254,6 +352,73 @@ html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/60 {
 
 .safe-area-pb {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 0px);
+}
+
+/* ==========================================================================
+   INDICADOR ANIMADO DE RETRANSMISIÓN EN DIRECTO KABALY (OPTIMIZADO GPU/BATERÍA)
+   ========================================================================== */
+@keyframes kabalyLiveSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes kabalyLivePulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 0.95; transform: scale(1.06); }
+}
+
+.kabaly-live-ring {
+  background: conic-gradient(
+    from 0deg,
+    #E5B54F 0deg,
+    #9D4EDD 95deg,
+    #F7E7C1 180deg,
+    #7B2CBF 270deg,
+    #E5B54F 360deg
+  );
+  animation: kabalyLiveSpin 4.5s linear infinite;
+  will-change: transform;
+}
+
+.kabaly-live-glow {
+  background: radial-gradient(circle, rgba(229, 181, 79, 0.45) 0%, rgba(157, 78, 221, 0.3) 55%, transparent 75%);
+  animation: kabalyLivePulse 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kabaly-live-ring,
+  .kabaly-live-glow {
+    animation: none !important;
+  }
+}
+
+/* Partículas luminosas Aura (Tap Tap) optimizadas para GPU */
+@keyframes kabalyAuraFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.55);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(var(--aura-dx, 0px), -28px, 0) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--aura-dx, 0px) * 1.6), -145px, 0) scale(0.75);
+  }
+}
+
+.kabaly-aura-particle {
+  animation: kabalyAuraFloat 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kabaly-aura-particle {
+    animation-duration: 0.4s !important;
+  }
 }
 
 

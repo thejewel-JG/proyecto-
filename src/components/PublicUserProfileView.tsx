@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { PublicUserProfile, Review, User, Video, ProfileHighlight } from '../types';
 import { FollowsListModal } from './FollowsListModal';
+import { useFollow } from '../context/FollowContext';
 import { CommentsDrawer } from './CommentsDrawer';
+import { LiveAvatar } from './LiveAvatar';
 
 interface PublicUserProfileViewProps {
   userId?: string;
@@ -79,6 +81,8 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
     fetchProfile();
   }, [fetchProfile]);
 
+  const { isFollowing: isGlobalFollowing, toggleFollow: toggleGlobalFollow, setRelationshipLocal } = useFollow();
+
   const handleToggleFollow = async () => {
     if (!currentUser) {
       onOpenAuthModal();
@@ -86,7 +90,8 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
     }
     if (!profile) return;
 
-    const nextFollowing = !profile.isFollowing;
+    const currentFollowing = isGlobalFollowing(profile.id) || profile.isFollowing;
+    const nextFollowing = !currentFollowing;
     const nextCount = nextFollowing ? profile.followersCount + 1 : Math.max(0, profile.followersCount - 1);
 
     setProfile({
@@ -95,12 +100,18 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
       followersCount: nextCount,
     });
 
-    try {
-      await fetch(`/api/users/${encodeURIComponent(profile.id)}/follow`, {
-        method: 'POST',
-      });
-    } catch (e) {
-      console.error(e);
+    const result = await toggleGlobalFollow(profile.id);
+    if (result) {
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              isFollowing: result.isFollowing,
+              followersCount: result.followersCount,
+            }
+          : prev
+      );
+      setRelationshipLocal(profile.id, result.isFollowing, result.followersCount);
     }
   };
 
@@ -191,15 +202,16 @@ export const PublicUserProfileView: React.FC<PublicUserProfileViewProps> = ({
 
       {/* Profile Header Info */}
       <div className="px-5 -mt-16 relative z-10 flex flex-col items-center text-center">
-        {/* Large Avatar with Gold Ring */}
+        {/* Large Avatar with Live / Gold Ring */}
         <div className="relative mb-2.5">
-          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-[2.5px] bg-gradient-to-tr from-[#E5B54F] via-[#FFF4D0] to-[#E5B54F] shadow-[0_0_25px_rgba(229,181,79,0.4)]">
-            <img
-              src={profile.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400'}
-              alt={profile.name}
-              className="w-full h-full object-cover rounded-full bg-[#120B1D] border-2 border-[#0E071A]"
-            />
-          </div>
+          <LiveAvatar
+            userId={profile.id}
+            src={profile.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400'}
+            alt={profile.name}
+            sizeClass="w-24 h-24 sm:w-28 sm:h-28"
+            badgeSize="md"
+            imgClassName="bg-[#120B1D] border-2 border-[#0E071A]"
+          />
         </div>
 
         {/* Name with Verified Badge */}

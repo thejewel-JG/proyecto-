@@ -583,7 +583,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         >
           <div className="relative">
             <img
-              src={otherUser.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200'}
+              src={otherUser.avatar || '/avatars/kabaly-spirit.jpg'}
               alt={otherUser.name}
               className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/40 group-hover:border-[#D4AF37] transition-all"
             />

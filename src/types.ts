@@ -23,6 +23,7 @@ export interface User {
   preferences?: UserPreferences;
   role: UserRole;
   avatar: string;
+  gender?: 'female' | 'male' | 'neutral' | 'unspecified';
   coinsBalance: number;
   coinsReserved?: number;
   purchasedCoinsBalance?: number;
@@ -194,6 +195,7 @@ export interface PublicUserProfile {
   handle: string;
   role: UserRole;
   avatar: string;
+  gender?: 'female' | 'male' | 'neutral' | 'unspecified';
   coverImage?: string;
   bio?: string;
   sunSign?: string;

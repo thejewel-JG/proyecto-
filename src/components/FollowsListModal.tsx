@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FollowUser, User } from '../types';
+import { useFollow } from '../context/FollowContext';
+import { LiveAvatar } from './LiveAvatar';
 
 interface FollowsListModalProps {
   isOpen: boolean;
@@ -49,21 +51,19 @@ export const FollowsListModal: React.FC<FollowsListModalProps> = ({
     return () => { isMounted = false; };
   }, [isOpen, userId, type]);
 
+  const { toggleFollow: toggleGlobalFollow } = useFollow();
+
   const handleToggleFollow = async (targetId: string, isCurrentlyFollowing: boolean) => {
     if (!currentUser) {
       if (onOpenAuthModal) onOpenAuthModal();
       return;
     }
 
-    try {
-      const res = await fetch(`/api/users/${targetId}/follow`, {
-        method: isCurrentlyFollowing ? 'DELETE' : 'POST',
-      });
-      if (res.ok) {
-        setUsers(prev => prev.map(u => u.id === targetId ? { ...u, isFollowing: !isCurrentlyFollowing } : u));
-      }
-    } catch {
-      alert('Error al actualizar seguimiento.');
+    const res = await toggleGlobalFollow(targetId);
+    if (res) {
+      setUsers(prev => prev.map(u => u.id === targetId ? { ...u, isFollowing: res.isFollowing } : u));
+    } else {
+      setUsers(prev => prev.map(u => u.id === targetId ? { ...u, isFollowing: !isCurrentlyFollowing } : u));
     }
   };
 
@@ -110,10 +110,13 @@ export const FollowsListModal: React.FC<FollowsListModalProps> = ({
                   }}
                   className={`flex items-center gap-2.5 min-w-0 ${onSelectUser ? 'cursor-pointer group' : ''}`}
                 >
-                  <img
-                    src={user.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100'}
+                  <LiveAvatar
+                    userId={user.id}
+                    src={user.avatar || '/avatars/kabaly-spirit.jpg'}
                     alt={user.name}
-                    className="w-9 h-9 rounded-full object-cover border border-[#D4AF37]/40 flex-shrink-0 group-hover:scale-105 transition"
+                    sizeClass="w-9 h-9"
+                    badgeSize="xs"
+                    imgClassName="border border-[#D4AF37]/40 group-hover:scale-105 transition"
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#F7E7C1] group-hover:text-[#D4AF37] truncate transition">{user.name}</p>

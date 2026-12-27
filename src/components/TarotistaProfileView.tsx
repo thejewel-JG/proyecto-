@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { TarotistaProfile, Video, Review, User } from '../types';
 import { FollowsListModal } from './FollowsListModal';
+import { useFollow } from '../context/FollowContext';
 
 interface TarotistaProfileViewProps {
   profile: TarotistaProfile;
@@ -48,6 +49,8 @@ export const TarotistaProfileView: React.FC<TarotistaProfileViewProps> = ({
     fetchRelationship();
   }, [fetchRelationship]);
 
+  const { toggleFollow: toggleGlobalFollow } = useFollow();
+
   const handleToggleFollow = async () => {
     if (!currentUser) {
       onOpenAuthModal?.();
@@ -60,20 +63,14 @@ export const TarotistaProfileView: React.FC<TarotistaProfileViewProps> = ({
     setIsFollowing(willFollow);
     setFollowersCount(willFollow ? previousCount + 1 : Math.max(0, previousCount - 1));
 
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(targetUserId)}/follow`, {
-        method: willFollow ? 'POST' : 'DELETE',
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Error al actualizar seguimiento');
-      }
-      setIsFollowing(!!data.isFollowing);
-      setFollowersCount(data.followersCount);
-    } catch (err: any) {
+    const result = await toggleGlobalFollow(targetUserId);
+    if (result) {
+      setIsFollowing(result.isFollowing);
+      setFollowersCount(result.followersCount);
+    } else {
       setIsFollowing(previous);
       setFollowersCount(previousCount);
-      alert(err.message || 'Error de conexión');
+      alert('Error de conexión al actualizar seguimiento');
     }
   };
 

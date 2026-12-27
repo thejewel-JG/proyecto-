@@ -1130,6 +1130,79 @@ async function runMigrations(db) {
     `, ["012_purge_leftover_test_users", (/* @__PURE__ */ new Date()).toISOString()]);
     console.log("[Database] Migraci\xF3n 012_purge_leftover_test_users completada.");
   }
+  if (!appliedSet.has("013_live_aura_and_likes")) {
+    console.log("[Database] Aplicando migraci\xF3n: 013_live_aura_and_likes...");
+    const addStreamColSafe = async (colDef) => {
+      try {
+        await db.run(`ALTER TABLE live_streams ADD COLUMN ${colDef}`);
+      } catch {
+      }
+    };
+    await addStreamColSafe("aura_count INT NOT NULL DEFAULT 0");
+    await addStreamColSafe("likes_count INT NOT NULL DEFAULT 0");
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_likes (
+        stream_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (stream_id, user_id)
+      )
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_aura_stats (
+        stream_id VARCHAR(64) NOT NULL,
+        sender_id VARCHAR(64) NOT NULL,
+        host_id VARCHAR(64) NOT NULL,
+        count INT NOT NULL DEFAULT 0,
+        updated_at DATETIME NOT NULL,
+        PRIMARY KEY (stream_id, sender_id)
+      )
+    `);
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ["013_live_aura_and_likes", (/* @__PURE__ */ new Date()).toISOString()]
+    );
+    console.log("[Database] Migraci\xF3n 013_live_aura_and_likes completada.");
+  }
+  if (!appliedSet.has("014_user_gender_and_mascots")) {
+    console.log("[Database] Aplicando migraci\xF3n: 014_user_gender_and_mascots...");
+    try {
+      await db.run(`ALTER TABLE users ADD COLUMN gender VARCHAR(32) DEFAULT 'unspecified'`);
+    } catch {
+    }
+    const legacyLike = "%photo-1535713875002-d1d0cf377fde%";
+    const safeUpdate = async (sql, params) => {
+      try {
+        await db.run(sql, params);
+      } catch {
+      }
+    };
+    await safeUpdate(
+      `UPDATE users SET avatar = '/avatars/kabaly-spirit.jpg' WHERE avatar IS NULL OR avatar = '' OR avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE tarotista_profiles SET avatar = '/avatars/kabaly-spirit.jpg' WHERE avatar IS NULL OR avatar = '' OR avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE live_streams SET tarotista_avatar = '/avatars/kabaly-spirit.jpg' WHERE tarotista_avatar IS NULL OR tarotista_avatar = '' OR tarotista_avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE videos SET tarotista_avatar = '/avatars/kabaly-spirit.jpg' WHERE tarotista_avatar IS NULL OR tarotista_avatar = '' OR tarotista_avatar LIKE ?`,
+      [legacyLike]
+    );
+    await safeUpdate(
+      `UPDATE stories SET user_avatar = '/avatars/kabaly-spirit.jpg' WHERE user_avatar IS NULL OR user_avatar = '' OR user_avatar LIKE ?`,
+      [legacyLike]
+    );
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ["014_user_gender_and_mascots", (/* @__PURE__ */ new Date()).toISOString()]
+    );
+    console.log("[Database] Migraci\xF3n 014_user_gender_and_mascots completada.");
+  }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError, activeDbClient, mysqlFallbackReason;
 var init_database = __esm({
@@ -2083,13 +2156,43 @@ var import_genai = require("@google/genai");
 var import_livekit_server_sdk = require("livekit-server-sdk");
 init_database();
 
+// src/utils/defaultAvatars.ts
+var DEFAULT_AVATAR_BY_GENDER = {
+  female: "/avatars/kabaly-witch.jpg",
+  femenino: "/avatars/kabaly-witch.jpg",
+  mujer: "/avatars/kabaly-witch.jpg",
+  male: "/avatars/kabaly-wizard.jpg",
+  masculino: "/avatars/kabaly-wizard.jpg",
+  hombre: "/avatars/kabaly-wizard.jpg",
+  neutral: "/avatars/kabaly-spirit.jpg",
+  unspecified: "/avatars/kabaly-spirit.jpg"
+};
+var LEGACY_DEFAULT_PATTERNS = [
+  "photo-1535713875002-d1d0cf377fde",
+  "photo-1534528741775-53994a69daeb"
+];
+function isLegacyOrEmptyAvatar(avatar) {
+  if (!avatar || !avatar.trim()) return true;
+  return LEGACY_DEFAULT_PATTERNS.some((p) => avatar.includes(p));
+}
+function getDefaultAvatarForGender(gender) {
+  const key = (gender || "unspecified").trim().toLowerCase();
+  return DEFAULT_AVATAR_BY_GENDER[key] || "/avatars/kabaly-spirit.jpg";
+}
+function resolveUserAvatar(avatar, gender) {
+  if (!isLegacyOrEmptyAvatar(avatar)) {
+    return avatar;
+  }
+  return getDefaultAvatarForGender(gender);
+}
+
 // src/auth/authService.ts
 var import_crypto = __toESM(require("crypto"), 1);
 var import_bcryptjs2 = __toESM(require("bcryptjs"), 1);
 init_database();
 var SESSION_COOKIE_NAME = "kabaly_session";
 var SESSION_DURATION_DAYS = 365;
-var DEFAULT_AVATAR = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200";
+var DEFAULT_AVATAR = "/avatars/kabaly-spirit.jpg";
 function mapRowToUserSessionData(row) {
   let parsedPrefs;
   if (row.preferences_json) {
@@ -2110,7 +2213,8 @@ function mapRowToUserSessionData(row) {
     lastLoginAt: row.last_login_at || void 0,
     preferences: parsedPrefs,
     role: row.role,
-    avatar: row.avatar || DEFAULT_AVATAR,
+    avatar: resolveUserAvatar(row.avatar, row.gender),
+    gender: row.gender || "unspecified",
     coverImage: row.cover_image || void 0,
     handle: row.handle || void 0,
     bio: row.bio || void 0,
@@ -3027,7 +3131,7 @@ function mapVideoRow(r) {
     tarotistaId: r.tarotista_id,
     authorId: r.tarotista_id,
     tarotistaName: r.tarotista_name,
-    tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    tarotistaAvatar: r.tarotista_avatar || "/avatars/kabaly-spirit.jpg",
     isVerified: !!r.is_verified,
     title: r.title,
     videoUrl: r.video_url,
@@ -3163,7 +3267,7 @@ async function createPost(params) {
     id,
     params.authorId,
     params.authorName,
-    params.authorAvatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    params.authorAvatar || "/avatars/kabaly-spirit.jpg",
     params.isVerified ? 1 : 0,
     params.title,
     params.videoUrl,
@@ -3509,7 +3613,7 @@ async function createComment(params) {
     params.videoId,
     params.authorId,
     params.authorName,
-    params.authorAvatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    params.authorAvatar || "/avatars/kabaly-spirit.jpg",
     finalParentId,
     cleanContent,
     now,
@@ -3673,24 +3777,35 @@ async function deleteComment(commentId, userId, isAdmin) {
   await db.run("UPDATE videos SET comments_count = ? WHERE id = ?", [commentsCount, comment.video_id]);
   return { success: true, softDeleted: !!hasReplies };
 }
-async function followUser(followerId, followingId) {
-  if (followerId === followingId) {
-    throw { status: 400, message: "No puedes seguirte a ti mismo en KABALY." };
-  }
+async function followUser(followerId, rawFollowingId) {
   const db = await getDb();
-  const targetUser = await db.get("SELECT id FROM users WHERE id = ?", [followingId]);
+  let followingId = rawFollowingId;
+  let targetUser = await db.get("SELECT id FROM users WHERE id = ?", [followingId]);
+  if (!targetUser) {
+    const profileRow = await db.get("SELECT user_id FROM tarotista_profiles WHERE id = ?", [rawFollowingId]);
+    if (profileRow?.user_id) {
+      followingId = profileRow.user_id;
+      targetUser = await db.get("SELECT id FROM users WHERE id = ?", [followingId]);
+    }
+  }
   if (!targetUser) {
     throw { status: 404, message: "Usuario no encontrado." };
+  }
+  if (followerId === followingId) {
+    throw { status: 400, message: "No puedes seguirte a ti mismo en KABALY." };
   }
   const existing = await db.get("SELECT id FROM follows WHERE follower_id = ? AND following_id = ?", [followerId, followingId]);
   if (!existing) {
     const followId = `flw_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
-    await db.run("INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)", [
-      followId,
-      followerId,
-      followingId,
-      (/* @__PURE__ */ new Date()).toISOString()
-    ]);
+    try {
+      await db.run("INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)", [
+        followId,
+        followerId,
+        followingId,
+        (/* @__PURE__ */ new Date()).toISOString()
+      ]);
+    } catch {
+    }
     const actor = await db.get("SELECT name, avatar FROM users WHERE id = ?", [followerId]);
     if (actor) {
       await createNotification({
@@ -3705,27 +3820,53 @@ async function followUser(followerId, followingId) {
       });
     }
   }
-  const rel = await getUserRelationship(followingId, followerId);
+  const [rel, actorFollowingRow] = await Promise.all([
+    getUserRelationship(followingId, followerId),
+    db.get("SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?", [followerId])
+  ]);
   await db.run("UPDATE tarotista_profiles SET followers_count = ? WHERE user_id = ? OR id = ?", [
     rel.followersCount,
     followingId,
     followingId
   ]);
-  return rel;
+  return {
+    targetUserId: followingId,
+    ...rel,
+    actorFollowingCount: actorFollowingRow ? Number(actorFollowingRow.cnt) : 0
+  };
 }
-async function unfollowUser(followerId, followingId) {
+async function unfollowUser(followerId, rawFollowingId) {
   const db = await getDb();
+  let followingId = rawFollowingId;
+  const userRow = await db.get("SELECT id FROM users WHERE id = ?", [followingId]);
+  if (!userRow) {
+    const profileRow = await db.get("SELECT user_id FROM tarotista_profiles WHERE id = ?", [rawFollowingId]);
+    if (profileRow?.user_id) followingId = profileRow.user_id;
+  }
   await db.run("DELETE FROM follows WHERE follower_id = ? AND following_id = ?", [followerId, followingId]);
-  const rel = await getUserRelationship(followingId, followerId);
+  const [rel, actorFollowingRow] = await Promise.all([
+    getUserRelationship(followingId, followerId),
+    db.get("SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?", [followerId])
+  ]);
   await db.run("UPDATE tarotista_profiles SET followers_count = ? WHERE user_id = ? OR id = ?", [
     rel.followersCount,
     followingId,
     followingId
   ]);
-  return rel;
+  return {
+    targetUserId: followingId,
+    ...rel,
+    actorFollowingCount: actorFollowingRow ? Number(actorFollowingRow.cnt) : 0
+  };
 }
-async function getUserRelationship(targetUserId, currentUserId) {
+async function getUserRelationship(rawTargetUserId, currentUserId) {
   const db = await getDb();
+  let targetUserId = rawTargetUserId;
+  const userExists = await db.get("SELECT id FROM users WHERE id = ?", [targetUserId]);
+  if (!userExists) {
+    const profileRow = await db.get("SELECT user_id FROM tarotista_profiles WHERE id = ?", [rawTargetUserId]);
+    if (profileRow?.user_id) targetUserId = profileRow.user_id;
+  }
   const [followersRow, followingRow, isFollowingRow] = await Promise.all([
     db.get("SELECT COUNT(*) as cnt FROM follows WHERE following_id = ?", [targetUserId]),
     db.get("SELECT COUNT(*) as cnt FROM follows WHERE follower_id = ?", [targetUserId]),
@@ -3842,7 +3983,7 @@ async function createStory(params) {
     storyId,
     params.userId,
     params.userName,
-    params.userAvatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    params.userAvatar || "/avatars/kabaly-spirit.jpg",
     params.mediaUrl,
     params.mediaType,
     params.caption?.trim() || null,
@@ -3975,7 +4116,7 @@ async function recordStoryView(storyId, userId, userName, userAvatar) {
       storyId,
       userId,
       userName,
-      userAvatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+      userAvatar || "/avatars/kabaly-spirit.jpg",
       now
     ]);
   }
@@ -4492,7 +4633,7 @@ async function createNotification(params) {
       params.userId,
       params.actorId,
       params.actorName,
-      params.actorAvatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+      params.actorAvatar || "/avatars/kabaly-spirit.jpg",
       params.type,
       params.referenceId || null,
       params.message,
@@ -4517,7 +4658,7 @@ async function getUserNotifications(userId, limit = 40) {
     userId: r.user_id,
     actorId: r.actor_id,
     actorName: r.actor_name,
-    actorAvatar: r.actor_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    actorAvatar: r.actor_avatar || "/avatars/kabaly-spirit.jpg",
     type: r.type,
     referenceId: r.reference_id || void 0,
     message: r.message,
@@ -4671,7 +4812,7 @@ async function getPublicUserProfile(targetIdentifier, currentUserId) {
     name: displayName,
     handle: userRow?.handle || defaultHandle,
     role: userRow?.role || "tarotista",
-    avatar: userRow?.avatar || tarRow?.avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+    avatar: userRow?.avatar || tarRow?.avatar || "/avatars/kabaly-spirit.jpg",
     coverImage: userRow?.cover_image || tarRow?.banner || "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200",
     bio: userRow?.bio || tarRow?.bio || "Viajero astral en KABALY \u2728",
     sunSign: userRow?.sun_sign || void 0,
@@ -4725,7 +4866,7 @@ async function applyForTarotistaKyc(userId, params) {
         profileId,
         userId,
         safeProfName,
-        user.avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+        user.avatar || "/avatars/kabaly-spirit.jpg",
         user.cover_image || "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200",
         JSON.stringify(safeSpecs),
         safeBio,
@@ -4775,7 +4916,7 @@ async function searchSocialNetwork(query, currentUserId) {
     users: userRows.map((r) => ({
       id: r.id,
       name: r.name,
-      avatar: r.avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+      avatar: r.avatar || "/avatars/kabaly-spirit.jpg",
       role: r.role,
       handle: r.handle || `@${r.name.toLowerCase().replace(/\s+/g, "_")}`
     })),
@@ -7497,10 +7638,12 @@ async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+        tarotistaAvatar: r.tarotista_avatar || "/avatars/kabaly-spirit.jpg",
         title: r.title,
         category: r.category || "Tarot",
         viewersCount: r.viewer_count || 1,
+        auraCount: r.aura_count || 0,
+        likesCount: r.likes_count || 0,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4",
@@ -7538,12 +7681,24 @@ async function createServerApp() {
         risingSign,
         rulingArcana,
         spiritualGift,
-        isPrivate
+        isPrivate,
+        gender
       } = req2.body;
       const db = await getDb();
       const safeName = (name || "").trim();
       if (name !== void 0 && safeName.length < 2) {
         return res.status(400).json({ error: "El nombre debe tener al menos 2 caracteres." });
+      }
+      const allowedGenders = ["female", "male", "neutral", "unspecified"];
+      const safeGender = typeof gender === "string" && allowedGenders.includes(gender) ? gender : void 0;
+      let resolvedAvatarUpdate = avatar?.trim() || null;
+      if (!resolvedAvatarUpdate && safeGender) {
+        const currentUserRow = await db.get("SELECT avatar FROM users WHERE id = ?", [userId]);
+        const curAv = currentUserRow?.avatar || "";
+        const isUsingDefaultMascot = isLegacyOrEmptyAvatar(curAv) || curAv.startsWith("/avatars/kabaly-");
+        if (isUsingDefaultMascot) {
+          resolvedAvatarUpdate = getDefaultAvatarForGender(safeGender);
+        }
       }
       await db.run(`
         UPDATE users
@@ -7558,13 +7713,14 @@ async function createServerApp() {
             ruling_arcana = COALESCE(?, ruling_arcana),
             spiritual_gift = COALESCE(?, spiritual_gift),
             is_private = COALESCE(?, is_private),
+            gender = COALESCE(?, gender),
             updated_at = ?
         WHERE id = ?
       `, [
         safeName || null,
         handle?.trim() || null,
         bio?.trim() || null,
-        avatar?.trim() || null,
+        resolvedAvatarUpdate,
         coverImage?.trim() || null,
         sunSign !== void 0 ? sunSign?.trim() || null : null,
         moonSign !== void 0 ? moonSign?.trim() || null : null,
@@ -7572,13 +7728,14 @@ async function createServerApp() {
         rulingArcana !== void 0 ? rulingArcana?.trim() || null : null,
         spiritualGift !== void 0 ? spiritualGift?.trim() || null : null,
         isPrivate !== void 0 ? isPrivate ? 1 : 0 : null,
+        safeGender || null,
         (/* @__PURE__ */ new Date()).toISOString(),
         userId
       ]);
-      if (avatar?.trim()) {
-        await db.run("UPDATE tarotista_profiles SET avatar = ? WHERE user_id = ?", [avatar.trim(), userId]).catch(() => {
+      if (resolvedAvatarUpdate) {
+        await db.run("UPDATE tarotista_profiles SET avatar = ? WHERE user_id = ?", [resolvedAvatarUpdate, userId]).catch(() => {
         });
-        await db.run("UPDATE videos SET tarotista_avatar = ? WHERE tarotista_id = ?", [avatar.trim(), userId]).catch(() => {
+        await db.run("UPDATE videos SET tarotista_avatar = ? WHERE tarotista_id = ?", [resolvedAvatarUpdate, userId]).catch(() => {
         });
       }
       if (coverImage?.trim()) {
@@ -7864,8 +8021,8 @@ async function createServerApp() {
   app.post("/api/users/:id/follow", requireAuth, async (req2, res) => {
     try {
       const rel = await followUser(req2.user.id, req2.params.id);
-      if (rel.isFollowing && req2.params.id !== req2.user.id) {
-        realtimeHub.emitToUser(req2.params.id, "new_notification", {
+      if (rel.isFollowing && rel.targetUserId !== req2.user.id) {
+        realtimeHub.emitToUser(rel.targetUserId, "new_notification", {
           type: "follow",
           actorId: req2.user.id,
           actorName: req2.user.name,
@@ -7874,6 +8031,13 @@ async function createServerApp() {
           createdAt: (/* @__PURE__ */ new Date()).toISOString()
         });
       }
+      realtimeHub.emitToUser(req2.user.id, "follow_updated", {
+        targetUserId: rel.targetUserId,
+        isFollowing: rel.isFollowing,
+        followersCount: rel.followersCount,
+        followingCount: rel.followingCount,
+        actorFollowingCount: rel.actorFollowingCount
+      });
       res.json({ success: true, ...rel });
     } catch (err) {
       const status = err.status || 500;
@@ -7883,6 +8047,13 @@ async function createServerApp() {
   app.delete("/api/users/:id/follow", requireAuth, async (req2, res) => {
     try {
       const rel = await unfollowUser(req2.user.id, req2.params.id);
+      realtimeHub.emitToUser(req2.user.id, "follow_updated", {
+        targetUserId: rel.targetUserId,
+        isFollowing: rel.isFollowing,
+        followersCount: rel.followersCount,
+        followingCount: rel.followingCount,
+        actorFollowingCount: rel.actorFollowingCount
+      });
       res.json({ success: true, ...rel });
     } catch (err) {
       const status = err.status || 500;
@@ -8330,10 +8501,12 @@ async function createServerApp() {
         id: r.id,
         tarotistaId: r.tarotista_id,
         tarotistaName: r.tarotista_name,
-        tarotistaAvatar: r.tarotista_avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200",
+        tarotistaAvatar: r.tarotista_avatar || "/avatars/kabaly-spirit.jpg",
         title: r.title,
         category: r.category || "Tarot",
         viewersCount: r.viewer_count || 1,
+        auraCount: r.aura_count || 0,
+        likesCount: r.likes_count || 0,
         isLive: !!r.is_live,
         inPrivateConsultation: false,
         streamVideoUrl: "https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4",
@@ -8373,28 +8546,108 @@ async function createServerApp() {
         title,
         category,
         viewersCount: 1,
+        auraCount: 0,
+        likesCount: 0,
         isLive: true,
         inPrivateConsultation: false,
         streamVideoUrl,
         queueUsers: []
       };
       realtimeHub.broadcast("live_stream_started", { stream: streamObj });
+      activeStreamHeartbeats.set(streamId, Date.now());
       res.status(201).json({ success: true, stream: streamObj });
     } catch (err) {
       res.status(500).json({ error: err.message || "Error al iniciar directo." });
     }
   });
+  const activeStreamHeartbeats = /* @__PURE__ */ new Map();
+  initDatabase().then(async (db) => {
+    try {
+      await db.run(
+        `UPDATE live_streams SET is_live = 0, ended_at = ? WHERE is_live = 1 AND started_at < ?`,
+        [(/* @__PURE__ */ new Date()).toISOString(), new Date(Date.now() - 2 * 60 * 60 * 1e3).toISOString()]
+      );
+    } catch {
+    }
+  }).catch(() => {
+  });
+  app.post("/api/streams/:id/heartbeat", requireAuth, async (req2, res) => {
+    try {
+      const db = await getDb();
+      const streamRow = await db.get("SELECT tarotista_id, is_live FROM live_streams WHERE id = ?", [
+        req2.params.id
+      ]);
+      if (!streamRow || !streamRow.is_live) {
+        return res.status(404).json({ error: "Directo no activo." });
+      }
+      if (streamRow.tarotista_id !== req2.user.id && req2.user.role !== "admin") {
+        return res.status(403).json({ error: "Solo el anfitri\xF3n puede enviar latido de emisi\xF3n." });
+      }
+      activeStreamHeartbeats.set(req2.params.id, Date.now());
+      res.json({ success: true });
+    } catch {
+      res.status(500).json({ error: "Error al registrar latido del directo." });
+    }
+  });
+  setInterval(async () => {
+    const now = Date.now();
+    for (const [streamId, lastSeen] of activeStreamHeartbeats.entries()) {
+      if (now - lastSeen > 45e3) {
+        activeStreamHeartbeats.delete(streamId);
+        try {
+          const db = await getDb();
+          await db.run(`UPDATE live_streams SET is_live = 0, ended_at = ? WHERE id = ? AND is_live = 1`, [
+            (/* @__PURE__ */ new Date()).toISOString(),
+            streamId
+          ]);
+          const url = process.env.LIVEKIT_URL || "";
+          const key = process.env.LIVEKIT_API_KEY || "";
+          const secret = process.env.LIVEKIT_API_SECRET || "";
+          if (url && key && secret && !url.includes("tu-proyecto")) {
+            const httpUrl = url.replace(/^wss:\/\//, "https://").replace(/^ws:\/\//, "http://");
+            const roomService = new import_livekit_server_sdk.RoomServiceClient(httpUrl, key, secret);
+            await roomService.deleteRoom(`kabaly_live_${streamId}`).catch(() => {
+            });
+          }
+          realtimeHub.broadcast("live_stream_ended", { streamId, reason: "host_disconnected" });
+        } catch {
+        }
+      }
+    }
+  }, 15e3);
   app.post("/api/streams/:id/end", requireAuth, async (req2, res) => {
     try {
       const db = await getDb();
+      const streamRow = await db.get("SELECT id, tarotista_id, is_live FROM live_streams WHERE id = ?", [
+        req2.params.id
+      ]);
+      if (!streamRow) {
+        return res.status(404).json({ error: "Directo no encontrado." });
+      }
+      if (streamRow.tarotista_id !== req2.user.id && req2.user.role !== "admin") {
+        return res.status(403).json({
+          error: "Solo el anfitri\xF3n de la retransmisi\xF3n puede finalizar este directo."
+        });
+      }
+      activeStreamHeartbeats.delete(req2.params.id);
       const now = (/* @__PURE__ */ new Date()).toISOString();
-      await db.run(
-        `UPDATE live_streams SET is_live = 0, ended_at = ? WHERE id = ? AND (tarotista_id = ? OR ? = 'admin')`,
-        [now, req2.params.id, req2.user.id, req2.user.role]
-      );
+      await db.run(`UPDATE live_streams SET is_live = 0, ended_at = ? WHERE id = ?`, [now, req2.params.id]);
+      const url = process.env.LIVEKIT_URL || "";
+      const key = process.env.LIVEKIT_API_KEY || "";
+      const secret = process.env.LIVEKIT_API_SECRET || "";
+      if (url && key && secret && !url.includes("tu-proyecto") && !key.includes("TU_")) {
+        try {
+          const httpUrl = url.replace(/^wss:\/\//, "https://").replace(/^ws:\/\//, "http://");
+          const roomService = new import_livekit_server_sdk.RoomServiceClient(httpUrl, key, secret);
+          await roomService.deleteRoom(`kabaly_live_${req2.params.id}`).catch(() => {
+          });
+        } catch {
+        }
+      }
       realtimeHub.broadcast("live_stream_ended", {
         streamId: req2.params.id,
-        endedBy: req2.user.id
+        endedBy: req2.user.id,
+        reason: "host_ended"
       });
       res.json({ success: true, streamId: req2.params.id });
     } catch (err) {
@@ -8475,6 +8728,169 @@ async function createServerApp() {
       res.status(201).json({ success: true, message: chatMsg });
     } catch (err) {
       res.status(500).json({ error: "Error al enviar mensaje al directo." });
+    }
+  });
+  const processedAuraBatches = /* @__PURE__ */ new Map();
+  const auraRateLimiter = /* @__PURE__ */ new Map();
+  app.get("/api/streams/:id/reactions", async (req2, res) => {
+    try {
+      const db = await getDb();
+      const streamRow = await db.get(
+        "SELECT id, aura_count, likes_count FROM live_streams WHERE id = ?",
+        [req2.params.id]
+      );
+      if (!streamRow) {
+        return res.status(404).json({ error: "Directo no encontrado." });
+      }
+      let viewerHasLiked = false;
+      let userAuraSent = 0;
+      if (req2.user) {
+        const likeRow = await db.get(
+          "SELECT 1 as ok FROM live_stream_likes WHERE stream_id = ? AND user_id = ?",
+          [req2.params.id, req2.user.id]
+        );
+        viewerHasLiked = Boolean(likeRow);
+        const auraRow = await db.get(
+          "SELECT count FROM live_stream_aura_stats WHERE stream_id = ? AND sender_id = ?",
+          [req2.params.id, req2.user.id]
+        );
+        userAuraSent = auraRow?.count || 0;
+      }
+      res.json({
+        success: true,
+        auraCount: streamRow.aura_count || 0,
+        likesCount: streamRow.likes_count || 0,
+        viewerHasLiked,
+        userAuraSent
+      });
+    } catch {
+      res.status(500).json({ error: "Error al consultar reacciones del directo." });
+    }
+  });
+  app.post("/api/streams/:id/aura", async (req2, res) => {
+    try {
+      const db = await getDb();
+      const streamId = req2.params.id;
+      const streamRow = await db.get(
+        "SELECT id, tarotista_id, is_live, aura_count FROM live_streams WHERE id = ?",
+        [streamId]
+      );
+      if (!streamRow || !streamRow.is_live) {
+        return res.status(404).json({ error: "El directo no est\xE1 activo." });
+      }
+      const rawCount = Number(req2.body?.count ?? 1);
+      const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 0;
+      if (count < 1 || count > 25) {
+        return res.status(400).json({ error: "Cantidad de Aura inv\xE1lida (1-25 por lote)." });
+      }
+      const batchId = typeof req2.body?.batchId === "string" ? req2.body.batchId.slice(0, 80) : "";
+      if (batchId && processedAuraBatches.has(batchId)) {
+        return res.json({
+          success: true,
+          deduplicated: true,
+          auraCount: streamRow.aura_count || 0
+        });
+      }
+      const senderId = req2.user ? req2.user.id : `guest_${req2.ip || "anon"}`;
+      const senderName = req2.user ? req2.user.name : "Espectador";
+      const nowMs = Date.now();
+      const rate = auraRateLimiter.get(senderId);
+      if (!rate || nowMs - rate.windowStart > 1e3) {
+        auraRateLimiter.set(senderId, { windowStart: nowMs, count });
+      } else {
+        if (rate.count + count > 45) {
+          return res.status(429).json({
+            error: "Ritmo de pulsaciones demasiado elevado. Espera un instante."
+          });
+        }
+        rate.count += count;
+      }
+      if (batchId) {
+        processedAuraBatches.set(batchId, nowMs);
+        if (processedAuraBatches.size > 5e3) {
+          const cutoff = nowMs - 5 * 60 * 1e3;
+          for (const [k, ts] of processedAuraBatches.entries()) {
+            if (ts < cutoff) processedAuraBatches.delete(k);
+          }
+        }
+      }
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      await db.run(`UPDATE live_streams SET aura_count = COALESCE(aura_count, 0) + ? WHERE id = ?`, [
+        count,
+        streamId
+      ]);
+      const existingStat = await db.get(
+        "SELECT count FROM live_stream_aura_stats WHERE stream_id = ? AND sender_id = ?",
+        [streamId, senderId]
+      );
+      if (existingStat) {
+        await db.run(
+          "UPDATE live_stream_aura_stats SET count = count + ?, updated_at = ? WHERE stream_id = ? AND sender_id = ?",
+          [count, nowIso, streamId, senderId]
+        );
+      } else {
+        await db.run(
+          "INSERT INTO live_stream_aura_stats (stream_id, sender_id, host_id, count, updated_at) VALUES (?, ?, ?, ?, ?)",
+          [streamId, senderId, streamRow.tarotista_id, count, nowIso]
+        );
+      }
+      const updatedRow = await db.get("SELECT aura_count FROM live_streams WHERE id = ?", [streamId]);
+      const totalAuraCount = updatedRow?.aura_count ?? (streamRow.aura_count || 0) + count;
+      realtimeHub.broadcast("live_stream_aura", {
+        streamId,
+        delta: count,
+        totalAuraCount,
+        senderId,
+        senderName,
+        batchId: batchId || void 0
+      });
+      res.json({ success: true, auraCount: totalAuraCount, delta: count });
+    } catch {
+      res.status(500).json({ error: "Error al registrar reacci\xF3n Aura." });
+    }
+  });
+  app.post("/api/streams/:id/like", requireAuth, async (req2, res) => {
+    try {
+      const db = await getDb();
+      const streamId = req2.params.id;
+      const streamRow = await db.get("SELECT id FROM live_streams WHERE id = ?", [streamId]);
+      if (!streamRow) {
+        return res.status(404).json({ error: "Directo no encontrado." });
+      }
+      const userId = req2.user.id;
+      const existing = await db.get(
+        "SELECT 1 as ok FROM live_stream_likes WHERE stream_id = ? AND user_id = ?",
+        [streamId, userId]
+      );
+      let liked = false;
+      if (existing) {
+        await db.run("DELETE FROM live_stream_likes WHERE stream_id = ? AND user_id = ?", [
+          streamId,
+          userId
+        ]);
+        liked = false;
+      } else {
+        await db.run(
+          "INSERT INTO live_stream_likes (stream_id, user_id, created_at) VALUES (?, ?, ?)",
+          [streamId, userId, (/* @__PURE__ */ new Date()).toISOString()]
+        );
+        liked = true;
+      }
+      const countRow = await db.get(
+        "SELECT COUNT(*) as total FROM live_stream_likes WHERE stream_id = ?",
+        [streamId]
+      );
+      const totalLikes = Number(countRow?.total || 0);
+      await db.run("UPDATE live_streams SET likes_count = ? WHERE id = ?", [totalLikes, streamId]);
+      realtimeHub.broadcast("live_stream_like", {
+        streamId,
+        totalLikes,
+        userId,
+        liked
+      });
+      res.json({ success: true, liked, likesCount: totalLikes });
+    } catch {
+      res.status(500).json({ error: "Error al actualizar el like del directo." });
     }
   });
   app.post("/api/streams/:id/card", requireAuth, async (req2, res) => {
@@ -9005,8 +9421,9 @@ async function createServerApp() {
       });
       try {
         const conv = await getConversationById(req2.params.id, req2.user.id);
-        if (conv && conv.otherParticipant?.id) {
-          realtimeHub.emitToUser(conv.otherParticipant.id, "new_message", {
+        const otherId = conv?.otherParticipant?.id;
+        if (otherId) {
+          realtimeHub.emitToUser(otherId, "new_message", {
             conversationId: req2.params.id,
             message,
             senderName: req2.user.name,
@@ -9026,8 +9443,9 @@ async function createServerApp() {
       const result = await markConversationAsRead(req2.params.id, req2.user.id);
       try {
         const conv = await getConversationById(req2.params.id, req2.user.id);
-        if (conv && conv.otherParticipant?.id) {
-          realtimeHub.emitToUser(conv.otherParticipant.id, "messages_read", {
+        const otherId = conv?.otherParticipant?.id;
+        if (otherId) {
+          realtimeHub.emitToUser(otherId, "messages_read", {
             conversationId: req2.params.id,
             readerId: req2.user.id,
             readAt: (/* @__PURE__ */ new Date()).toISOString()

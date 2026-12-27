@@ -27,6 +27,7 @@ import { AstraAiView } from './components/AstraAiView';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthModal } from './components/AuthModal';
 import { AuthView } from './components/AuthView';
+import { FollowProvider } from './context/FollowContext';
 import { SpendingLimitsModal } from './components/SpendingLimitsModal';
 import { BookConsultationModal } from './components/BookConsultationModal';
 import { CreatePostModal } from './components/CreatePostModal';
@@ -36,6 +37,8 @@ import { PublicUserProfileView } from './components/PublicUserProfileView';
 import { LegalModal, LegalTab } from './components/LegalModal';
 import { SacredFlameIcon, CrystalBallIcon, AstralCompassIcon, SolomonStarIcon } from './components/EsotericIcons';
 import { getSecureToken, initNativeShell, saveKnownAccount, saveSecureToken } from './utils/nativeBridge';
+import { LiveStatusProvider } from './context/LiveStatusContext';
+import { LiveAvatar } from './components/LiveAvatar';
 
 export const App: React.FC = () => {
   // App state
@@ -192,6 +195,34 @@ export const App: React.FC = () => {
     };
     window.addEventListener('beforeinstallprompt', handler);
     return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  // Sincronización en tiempo real del estado de directos (SSE global para todos los usuarios e invitados)
+  useEffect(() => {
+    const es = new EventSource('/api/realtime/stream');
+
+    es.addEventListener('live_stream_started', (e: any) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.stream) {
+          setLiveStreams((prev) => [
+            data.stream,
+            ...prev.filter((s) => s.id !== data.stream.id && s.tarotistaId !== data.stream.tarotistaId),
+          ]);
+        }
+      } catch {}
+    });
+
+    es.addEventListener('live_stream_ended', (e: any) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.streamId) {
+          setLiveStreams((prev) => prev.filter((s) => s.id !== data.streamId));
+        }
+      } catch {}
+    });
+
+    return () => es.close();
   }, []);
 
   // Conexión global en tiempo real (SSE + Notificaciones Push del Navegador)
@@ -524,6 +555,7 @@ export const App: React.FC = () => {
     rulingArcana?: string;
     spiritualGift?: string;
     isPrivate?: boolean;
+    gender?: string;
   }) => {
     if (!currentUser) return;
     try {
@@ -611,7 +643,11 @@ export const App: React.FC = () => {
     };
   }, [activeTab, searchQuery]);
 
-  const activeStream = liveStreams[0] || null;
+  const [selectedLiveStreamId, setSelectedLiveStreamId] = useState<string | null>(null);
+  const activeStream =
+    (selectedLiveStreamId && liveStreams.find((s) => s.id === selectedLiveStreamId)) ||
+    liveStreams[0] ||
+    null;
 
   // Contador de mensajes y notificaciones sin leer (Polling cada 10s cuando está autenticado)
   const fetchUnreadCount = async () => {
@@ -661,9 +697,19 @@ export const App: React.FC = () => {
   const activeConsultation = consultations.find(c => c.id === activeConsultationId);
 
   return (
+    <FollowProvider currentUserId={currentUser?.id}>
+    <LiveStatusProvider
+      liveStreams={liveStreams}
+      tarotistaProfiles={tarotistaProfiles}
+      onOpenLiveStream={(stream) => {
+        setSelectedLiveStreamId(stream.id);
+        setSelectedTarotistaId(null);
+        setActiveTab('live');
+      }}
+    >
     <div className="min-h-screen bg-[#0B0911] text-[#F7E7C1] font-manrope selection:bg-[#D4AF37] selection:text-[#0B0911] relative overflow-x-hidden">
-      {/* Top Navigation */}
-      {(currentUser || isGuestExploring) && !selectedTarotistaId && (
+      {/* Top Navigation (oculta en modo inmersivo Directos o Estudio de Creación) */}
+      {(currentUser || isGuestExploring) && !selectedTarotistaId && activeTab !== 'live' && !showCreatePostModal && (
         <Navbar
           activeCategory={activeCategory}
           onSelectCategory={(cat) => {
@@ -732,7 +778,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Body Layout Container */}
-      <div className={`${(currentUser || isGuestExploring) && !selectedTarotistaId ? 'pt-16 pb-16 px-2 sm:px-4' : selectedTarotistaId ? 'pt-3 pb-16 px-2 sm:px-4' : 'p-0'} max-w-5xl mx-auto min-h-screen safe-area-pt safe-area-pb`}>
+      <div className={`${activeTab === 'live' ? 'p-0 max-w-none' : (currentUser || isGuestExploring) && !selectedTarotistaId ? 'pt-16 pb-16 px-2 sm:px-4 max-w-5xl' : selectedTarotistaId ? 'pt-3 pb-16 px-2 sm:px-4 max-w-5xl' : 'p-0 max-w-5xl'} mx-auto min-h-screen safe-area-pt safe-area-pb`}>
         {!isOnline && (
           <div className="mb-3 px-4 py-2.5 rounded-2xl bg-red-950/90 border border-red-500/50 text-red-200 text-xs font-semibold flex items-center justify-between gap-2 shadow-xl">
             <div className="flex items-center gap-2">
@@ -977,7 +1023,14 @@ export const App: React.FC = () => {
                           onClick={() => setSelectedTarotistaId(t.id)}
                           className="glass-card p-4 rounded-3xl border border-[#D4AF37]/30 flex items-center gap-4 cursor-pointer hover:border-[#D4AF37] transition-all group"
                         >
-                          <img src={t.avatar} alt={t.professionalName} className="w-16 h-16 rounded-full object-cover border-2 border-[#D4AF37] group-hover:scale-105 transition-transform" />
+                          <LiveAvatar
+                            userId={t.userId || t.id}
+                            src={t.avatar}
+                            alt={t.professionalName}
+                            sizeClass="w-16 h-16"
+                            badgeSize="xs"
+                            imgClassName="border-2 border-[#D4AF37] group-hover:scale-105 transition-transform"
+                          />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <h3 className="font-playfair font-bold text-sm text-[#F7E7C1] truncate">{t.professionalName}</h3>
@@ -1013,7 +1066,14 @@ export const App: React.FC = () => {
                           onClick={() => setSelectedTarotistaId(u.id)}
                           className="bg-[#120D1D]/90 p-3.5 rounded-2xl border border-white/10 hover:border-[#D4AF37]/50 flex items-center gap-3 cursor-pointer transition-all"
                         >
-                          <img src={u.avatar} alt={u.name} className="w-12 h-12 rounded-full object-cover border border-[#D4AF37]/50 shrink-0" />
+                          <LiveAvatar
+                            userId={u.id}
+                            src={u.avatar}
+                            alt={u.name}
+                            sizeClass="w-12 h-12"
+                            badgeSize="xs"
+                            imgClassName="border border-[#D4AF37]/50"
+                          />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="text-xs font-bold text-[#F7E7C1] truncate">{u.name}</p>
@@ -1094,6 +1154,7 @@ export const App: React.FC = () => {
                 onOpenAuthModal={() => setShowAuthModal(true)}
                 onStreamStarted={() => fetchState()}
                 onStreamEnded={() => fetchState()}
+                onClose={() => setActiveTab('feed')}
                 onBookConsultation={(tarotistaId) => {
                   if (!currentUser) {
                     setShowAuthModal(true);
@@ -1243,8 +1304,8 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Bottom Navigation */}
-      {(currentUser || isGuestExploring) && (
+      {/* Bottom Navigation (oculta en modo inmersivo Directos o Estudio de Creación) */}
+      {(currentUser || isGuestExploring) && activeTab !== 'live' && !showCreatePostModal && (
         <BottomNav
           activeTab={activeTab}
           onSelectTab={(tab) => {
@@ -1461,6 +1522,8 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </LiveStatusProvider>
+    </FollowProvider>
   );
 };
 

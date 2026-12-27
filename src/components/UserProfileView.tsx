@@ -5,7 +5,9 @@ import { CreatePostModal } from './CreatePostModal';
 import { EditPostModal } from './EditPostModal';
 import { FollowsListModal } from './FollowsListModal';
 import { AccountSecurityPanel } from './AccountSecurityPanel';
+import { LiveAvatar } from './LiveAvatar';
 import { SacredFlameIcon, CrystalBallIcon, ArcanaGrimoireIcon, SolomonStarIcon } from './EsotericIcons';
+import { KABALY_MASCOTS, getDefaultAvatarForGender, isLegacyOrEmptyAvatar, UserGender } from '../utils/defaultAvatars';
 
 const ZODIAC_SIGNS = [
   'Aries', 'Tauro', 'Géminis', 'Cáncer', 'Leo', 'Virgo',
@@ -364,6 +366,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [editHandle, setEditHandle] = useState(currentUser.handle || `@${currentUser.name.toLowerCase().replace(/\s+/g, '')}`);
   const [editBio, setEditBio] = useState(currentUser.bio || 'Explorador del cosmos y apasionado del Tarot y la Astrología en KABALY ✨');
   const [editAvatar, setEditAvatar] = useState(currentUser.avatar);
+  const [editGender, setEditGender] = useState<UserGender>(currentUser.gender || 'unspecified');
   const [editCover, setEditCover] = useState(currentUser.coverImage || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&q=80&w=1200');
   const [editSunSign, setEditSunSign] = useState(currentUser.sunSign || '');
   const [editMoonSign, setEditMoonSign] = useState(currentUser.moonSign || '');
@@ -621,7 +624,8 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       rulingArcana: editRulingArcana,
       spiritualGift: editSpiritualGift,
       isPrivate: editIsPrivate,
-    });
+      gender: editGender,
+    } as any);
     setShowEditProfileModal(false);
   };
 
@@ -705,15 +709,16 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         <div className="px-5 pb-5 -mt-12 relative z-10">
           {/* Row 1: Avatar on Left + 4-Column Stats on Right (Instagram Style) */}
           <div className="flex items-end justify-between gap-4">
-            {/* Avatar with Story Ring & '+' Badge */}
+            {/* Avatar with Live / Story Ring & '+' Badge */}
             <div className="relative shrink-0">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-[2.5px] bg-gradient-to-tr from-[#E5B54F] via-[#FFF4D0] to-[#9D4EDD] shadow-[0_0_25px_rgba(229,181,79,0.4)]">
-                <img
-                  src={currentUser.avatar}
-                  alt={currentUser.name}
-                  className="w-full h-full object-cover rounded-full bg-[#0E071A] border-2 border-[#0E071A]"
-                />
-              </div>
+              <LiveAvatar
+                userId={currentUser.id}
+                src={currentUser.avatar}
+                alt={currentUser.name}
+                sizeClass="w-24 h-24 sm:w-28 sm:h-28"
+                badgeSize="md"
+                imgClassName="bg-[#0E071A] border-2 border-[#0E071A]"
+              />
               <button
                 onClick={() => setShowEditProfileModal(true)}
                 className="absolute bottom-0.5 right-0.5 w-7 h-7 rounded-full bg-[#E5B54F] text-[#0B0911] border-2 border-[#0E071A] flex items-center justify-center hover:scale-110 transition-transform shadow-md"
@@ -1025,6 +1030,60 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                         <span className="material-symbols-outlined text-sm">share</span>
                       </button>
                     </div>
+                  </div>
+
+                  {/* Selector de Mascotas Predeterminadas 3D Kabaly */}
+                  <div className="pt-2 space-y-1.5">
+                    <span className="text-[10px] text-[#A09BAE] block">
+                      O elige una mascota oficial de Kabaly:
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {KABALY_MASCOTS.map((m) => {
+                        const isSelected = editAvatar === m.url;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setEditAvatar(m.url)}
+                            className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition-all ${
+                              isSelected
+                                ? 'border-[#7854A3] bg-[#EDE4F7] ring-2 ring-[#7854A3]/40'
+                                : 'border-white/15 bg-black/15 hover:border-[#D4AF37]/60'
+                            }`}
+                          >
+                            <img
+                              src={m.url}
+                              alt={m.label}
+                              className="w-11 h-11 rounded-full object-cover border border-[#D4AF37]/40"
+                            />
+                            <span className="text-[10px] font-bold text-center leading-tight">{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Género opcional (asigna automáticamente mascota si no subiste foto personalizada) */}
+                  <div className="pt-2 space-y-1">
+                    <label className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider block">
+                      Género (Opcional · para avatar automático)
+                    </label>
+                    <select
+                      value={editGender}
+                      onChange={(e) => {
+                        const nextGender = e.target.value as UserGender;
+                        setEditGender(nextGender);
+                        if (isLegacyOrEmptyAvatar(editAvatar) || editAvatar.startsWith('/avatars/kabaly-')) {
+                          setEditAvatar(getDefaultAvatarForGender(nextGender));
+                        }
+                      }}
+                      className="w-full bg-[#1A1026] border border-white/15 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none"
+                    >
+                      <option value="unspecified">Prefiero no indicarlo (Criatura mágica neutra)</option>
+                      <option value="female">Femenino (Brujita adorable)</option>
+                      <option value="male">Masculino (Brujito adorable)</option>
+                      <option value="neutral">No binario / Neutro (Criatura mágica)</option>
+                    </select>
                   </div>
                 </div>
               ))}
@@ -1675,6 +1734,60 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Selector de Mascotas Predeterminadas 3D Kabaly */}
+                  <div className="pt-2 space-y-1.5">
+                    <span className="text-[10px] text-[#A09BAE] block">
+                      O elige una mascota oficial de Kabaly:
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {KABALY_MASCOTS.map((m) => {
+                        const isSelected = editAvatar === m.url;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setEditAvatar(m.url)}
+                            className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition-all ${
+                              isSelected
+                                ? 'border-[#7854A3] bg-[#EDE4F7] ring-2 ring-[#7854A3]/40'
+                                : 'border-white/15 bg-black/15 hover:border-[#D4AF37]/60'
+                            }`}
+                          >
+                            <img
+                              src={m.url}
+                              alt={m.label}
+                              className="w-11 h-11 rounded-full object-cover border border-[#D4AF37]/40"
+                            />
+                            <span className="text-[10px] font-bold text-center leading-tight">{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Género opcional (asigna automáticamente mascota si no subiste foto personalizada) */}
+                  <div className="pt-2 space-y-1">
+                    <label className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider block">
+                      Género (Opcional · para avatar automático)
+                    </label>
+                    <select
+                      value={editGender}
+                      onChange={(e) => {
+                        const nextGender = e.target.value as UserGender;
+                        setEditGender(nextGender);
+                        if (isLegacyOrEmptyAvatar(editAvatar) || editAvatar.startsWith('/avatars/kabaly-')) {
+                          setEditAvatar(getDefaultAvatarForGender(nextGender));
+                        }
+                      }}
+                      className="w-full bg-[#1A1026] border border-white/15 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none"
+                    >
+                      <option value="unspecified">Prefiero no indicarlo (Criatura mágica neutra)</option>
+                      <option value="female">Femenino (Brujita adorable)</option>
+                      <option value="male">Masculino (Brujito adorable)</option>
+                      <option value="neutral">No binario / Neutro (Criatura mágica)</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1712,6 +1825,60 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                         className="w-full bg-[#1A1026] border border-white/10 rounded-lg px-2 py-1 text-[10px] text-[#A09BAE]"
                       />
                     </div>
+                  </div>
+
+                  {/* Selector de Mascotas Predeterminadas 3D Kabaly */}
+                  <div className="pt-2 space-y-1.5">
+                    <span className="text-[10px] text-[#A09BAE] block">
+                      O elige una mascota oficial de Kabaly:
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {KABALY_MASCOTS.map((m) => {
+                        const isSelected = editAvatar === m.url;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setEditAvatar(m.url)}
+                            className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition-all ${
+                              isSelected
+                                ? 'border-[#7854A3] bg-[#EDE4F7] ring-2 ring-[#7854A3]/40'
+                                : 'border-white/15 bg-black/15 hover:border-[#D4AF37]/60'
+                            }`}
+                          >
+                            <img
+                              src={m.url}
+                              alt={m.label}
+                              className="w-11 h-11 rounded-full object-cover border border-[#D4AF37]/40"
+                            />
+                            <span className="text-[10px] font-bold text-center leading-tight">{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Género opcional (asigna automáticamente mascota si no subiste foto personalizada) */}
+                  <div className="pt-2 space-y-1">
+                    <label className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider block">
+                      Género (Opcional · para avatar automático)
+                    </label>
+                    <select
+                      value={editGender}
+                      onChange={(e) => {
+                        const nextGender = e.target.value as UserGender;
+                        setEditGender(nextGender);
+                        if (isLegacyOrEmptyAvatar(editAvatar) || editAvatar.startsWith('/avatars/kabaly-')) {
+                          setEditAvatar(getDefaultAvatarForGender(nextGender));
+                        }
+                      }}
+                      className="w-full bg-[#1A1026] border border-white/15 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none"
+                    >
+                      <option value="unspecified">Prefiero no indicarlo (Criatura mágica neutra)</option>
+                      <option value="female">Femenino (Brujita adorable)</option>
+                      <option value="male">Masculino (Brujito adorable)</option>
+                      <option value="neutral">No binario / Neutro (Criatura mágica)</option>
+                    </select>
                   </div>
                 </div>
               </div>

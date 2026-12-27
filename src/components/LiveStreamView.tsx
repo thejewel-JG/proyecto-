@@ -2,9 +2,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { LiveStream, User, Gift, GiftEvent, ChatMessage, TarotistaProfile } from '../types';
 import { getSecureToken } from '../utils/nativeBridge';
+import { useFollow } from '../context/FollowContext';
 import { PixiCosmicOverlay } from './PixiCosmicOverlay';
 import { LottieGiftPlayer } from './LottieGiftPlayer';
-import { playLiveStartBell, playMysticChime } from '../utils/soundEffects';
+import { playLiveStartBell, playMysticChime, playLikePop } from '../utils/soundEffects';
 
 const LIVE_ARCANA_DECK = [
   { name: 'XVII · La Estrella', meaning: 'Renovación espiritual, fe, sanación y bendición astral en tu camino ✨' },
@@ -41,6 +42,7 @@ interface LiveStreamViewProps {
   onViewProfile?: (userId: string) => void;
   onStreamStarted?: (newStream: LiveStream) => void;
   onStreamEnded?: (streamId: string) => void;
+  onClose?: () => void;
 }
 
 export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
@@ -60,7 +62,10 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   onViewProfile,
   onStreamStarted,
   onStreamEnded,
+  onClose,
 }) => {
+  const [hideOverlays, setHideOverlays] = useState(false);
+  const [tapTapBurst, setTapTapBurst] = useState(false);
   const [activeStream, setActiveStream] = useState<LiveStream | null>(stream || null);
   const [allStreams, setAllStreams] = useState<LiveStream[]>(liveStreams.length > 0 ? liveStreams : stream ? [stream] : []);
   const [showGiftDrawer, setShowGiftDrawer] = useState(false);
@@ -69,7 +74,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const [giftCatalog, setGiftCatalog] = useState<Gift[]>(gifts || []);
   const [processedEvents] = useState<Set<string>>(() => new Set());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  const [isFollowingHost, setIsFollowingHost] = useState(false);
+  const { isFollowing, isLoadingFollow, ensureRelationship, toggleFollow } = useFollow();
   const [liveFlamesCount, setLiveFlamesCount] = useState(0);
   const [flameBurst, setFlameBurst] = useState(false);
 
@@ -102,6 +107,28 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const livekitRoomRef = useRef<Room | null>(null);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [livekitConnected, setLivekitConnected] = useState(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [confirmEndBroadcast, setConfirmEndBroadcast] = useState(false);
+  const [streamEndedNotice, setStreamEndedNotice] = useState<string | null>(null);
+
+  // Sistema de Reacciones «Aura» (Tap Tap) y Like tradicional independiente
+  const [auraTotalCount, setAuraTotalCount] = useState(0);
+  const [auraCombo, setAuraCombo] = useState(0);
+  const [auraParticles, setAuraParticles] = useState<
+    { id: number; x: number; y: number; dx: number; color: string; size: number }[]
+  >([]);
+  const [streamLikesCount, setStreamLikesCount] = useState(0);
+  const [hasLikedStream, setHasLikedStream] = useState(false);
+  const [isTogglingLike, setIsTogglingLike] = useState(false);
+
+  const pendingAuraRef = useRef(0);
+  const auraFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapTsRef = useRef(0);
+  const lastComboTapTsRef = useRef(0);
+  const auraComboRef = useRef(0);
+  const auraComboResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sentBatchIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!isBroadcasting) {
@@ -147,17 +174,43 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
   const currentStream = activeStream || stream;
 
-  // Cronómetro de emisión en directo
+  // Cronómetro de emisión en directo + latido de presencia y limpieza al cerrar pestaña
   useEffect(() => {
-    if (!isBroadcasting) {
+    if (!isBroadcasting || !currentStream?.id) {
       setBroadcastSeconds(0);
       return;
     }
+    const streamId = currentStream.id;
     const timer = setInterval(() => {
       setBroadcastSeconds((s) => s + 1);
     }, 1000);
-    return () => clearInterval(timer);
-  }, [isBroadcasting]);
+
+    const sendHeartbeat = async () => {
+      const tok = await getSecureToken();
+      fetch(`/api/streams/${encodeURIComponent(streamId)}/heartbeat`, {
+        method: 'POST',
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      }).catch(() => {});
+    };
+    sendHeartbeat();
+    const hbInterval = setInterval(sendHeartbeat, 15000);
+
+    const handleUnload = () => {
+      fetch(`/api/streams/${encodeURIComponent(streamId)}/end`, {
+        method: 'POST',
+        keepalive: true,
+      }).catch(() => {});
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      clearInterval(timer);
+      clearInterval(hbInterval);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [isBroadcasting, currentStream?.id]);
 
   // Vincular stream de cámara WebRTC al elemento <video> activo y asegurar reproducción
   useEffect(() => {
@@ -199,8 +252,37 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       } catch {}
       livekitRoomRef.current = null;
     }
+    if (remoteAudioRef.current) {
+      try {
+        remoteAudioRef.current.pause();
+        remoteAudioRef.current.srcObject = null;
+      } catch {}
+    }
+    if (remoteVideoRef.current) {
+      try {
+        remoteVideoRef.current.srcObject = null;
+      } catch {}
+    }
     setHasRemoteVideo(false);
     setLivekitConnected(false);
+    setAudioPlaybackBlocked(false);
+    setIsReconnecting(false);
+  }, []);
+
+  const handleUnlockAudio = useCallback(async () => {
+    try {
+      if (livekitRoomRef.current) {
+        await livekitRoomRef.current.startAudio();
+      }
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.muted = false;
+        remoteAudioRef.current.volume = 1;
+        await remoteAudioRef.current.play();
+      }
+      setAudioPlaybackBlocked(false);
+    } catch {
+      setAudioPlaybackBlocked(true);
+    }
   }, []);
 
   const connectLiveKitRoom = useCallback(
@@ -223,27 +305,57 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
         const attachTrack = (track: any) => {
           if (track.kind === Track.Kind.Video && remoteVideoRef.current) {
+            track.detach(remoteVideoRef.current);
             track.attach(remoteVideoRef.current);
             setHasRemoteVideo(true);
           } else if (track.kind === Track.Kind.Audio && remoteAudioRef.current) {
+            track.detach(remoteAudioRef.current);
             track.attach(remoteAudioRef.current);
+            remoteAudioRef.current.muted = false;
+            remoteAudioRef.current.volume = 1;
+            remoteAudioRef.current.play().catch(() => {
+              setAudioPlaybackBlocked(true);
+            });
           }
         };
 
-        room.on(RoomEvent.TrackSubscribed, (track) => attachTrack(track));
+        room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+          if (participant.isLocal) return;
+          attachTrack(track);
+        });
         room.on(RoomEvent.TrackUnsubscribed, (track) => {
-          track.detach();
-          if (track.kind === Track.Kind.Video) {
+          if (track.kind === Track.Kind.Video && remoteVideoRef.current) {
+            track.detach(remoteVideoRef.current);
             setHasRemoteVideo(false);
+          } else if (track.kind === Track.Kind.Audio && remoteAudioRef.current) {
+            track.detach(remoteAudioRef.current);
+          } else {
+            track.detach();
           }
+        });
+        room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          setAudioPlaybackBlocked(!room.canPlaybackAudio);
+        });
+        room.on(RoomEvent.Reconnecting, () => setIsReconnecting(true));
+        room.on(RoomEvent.Reconnected, () => {
+          setIsReconnecting(false);
+          room.remoteParticipants.forEach((participant) => {
+            participant.trackPublications.forEach((pub) => {
+              if (pub.isSubscribed && pub.track) {
+                attachTrack(pub.track);
+              }
+            });
+          });
         });
         room.on(RoomEvent.Disconnected, () => {
           setHasRemoteVideo(false);
           setLivekitConnected(false);
+          setIsReconnecting(false);
         });
 
         await room.connect(data.url, data.token);
         setLivekitConnected(true);
+        setAudioPlaybackBlocked(!room.canPlaybackAudio);
 
         // Suscribirse a pistas ya publicadas por el emisor al entrar como espectador
         room.remoteParticipants.forEach((participant) => {
@@ -258,8 +370,15 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
         if (asHost && data.isHost) {
           const localMedia = localStreamRef.current;
           if (localMedia) {
-            for (const track of localMedia.getTracks()) {
-              await room.localParticipant.publishTrack(track).catch(() => {});
+            for (const track of localMedia.getVideoTracks()) {
+              await room.localParticipant
+                .publishTrack(track, { source: Track.Source.Camera })
+                .catch(() => {});
+            }
+            for (const track of localMedia.getAudioTracks()) {
+              await room.localParticipant
+                .publishTrack(track, { source: Track.Source.Microphone })
+                .catch(() => {});
             }
           } else {
             await room.localParticipant.setCameraEnabled(true).catch(() => {});
@@ -291,6 +410,179 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       if (!isBroadcasting) disconnectLiveKit();
     };
   }, [currentStream?.id, isBroadcasting, connectLiveKitRoom, disconnectLiveKit]);
+
+  // Cargar reacciones reales («Aura» y Likes independientes) al abrir o cambiar de directo
+  useEffect(() => {
+    if (!currentStream?.id) return;
+    let cancelled = false;
+    setAuraTotalCount((currentStream as any).auraCount || 0);
+    setStreamLikesCount((currentStream as any).likesCount || 0);
+    setAuraCombo(0);
+    auraComboRef.current = 0;
+
+    (async () => {
+      try {
+        const tok = await getSecureToken();
+        const res = await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/reactions`, {
+          headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setAuraTotalCount(Number(data.auraCount || 0));
+        setStreamLikesCount(Number(data.likesCount || 0));
+        setHasLikedStream(Boolean(data.viewerHasLiked));
+      } catch {}
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentStream?.id]);
+
+  const flushAuraBatch = useCallback(async () => {
+    const streamId = currentStream?.id;
+    const count = pendingAuraRef.current;
+    if (!streamId || count <= 0) return;
+
+    const toSend = Math.min(25, count);
+    pendingAuraRef.current -= toSend;
+
+    const batchId = `aura_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    sentBatchIdsRef.current.add(batchId);
+    if (sentBatchIdsRef.current.size > 100) {
+      const first = sentBatchIdsRef.current.values().next().value;
+      if (first) sentBatchIdsRef.current.delete(first);
+    }
+
+    try {
+      const tok = await getSecureToken();
+      const res = await fetch(`/api/streams/${encodeURIComponent(streamId)}/aura`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({ count: toSend, batchId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.auraCount === 'number') {
+          setAuraTotalCount((prev) => Math.max(prev, data.auraCount));
+        }
+      }
+    } catch {}
+
+    if (pendingAuraRef.current > 0) {
+      auraFlushTimerRef.current = setTimeout(() => {
+        flushAuraBatch();
+      }, 350);
+    } else {
+      auraFlushTimerRef.current = null;
+    }
+  }, [currentStream?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (auraFlushTimerRef.current) clearTimeout(auraFlushTimerRef.current);
+      if (auraComboResetTimerRef.current) clearTimeout(auraComboResetTimerRef.current);
+      if (pendingAuraRef.current > 0) {
+        flushAuraBatch();
+      }
+    };
+  }, [flushAuraBatch]);
+
+  const spawnAuraParticle = useCallback((x: number, y: number, comboLevel: number) => {
+    const colors = ['#E5B54F', '#F7E7C1', '#8B5CF6', '#C084FC'];
+    const burstCount = prefersReducedMotion ? 1 : comboLevel >= 50 ? 3 : comboLevel >= 10 ? 2 : 1;
+    const items = Array.from({ length: burstCount }).map((_, idx) => ({
+      id: Date.now() + Math.random() + idx,
+      x: x + (Math.random() * 34 - 17),
+      y: y + (Math.random() * 20 - 10),
+      dx: Math.round(Math.random() * 54 - 27),
+      color: colors[Math.floor(Math.random() * colors.length)],
+      size: comboLevel >= 50 ? 26 : comboLevel >= 20 ? 22 : 18,
+    }));
+    setAuraParticles((prev) => [...prev.slice(-11), ...items]);
+    setTimeout(() => {
+      setAuraParticles((prev) => prev.filter((p) => !items.some((it) => it.id === p.id)));
+    }, 980);
+  }, [prefersReducedMotion]);
+
+  const handleStageTap = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, input, textarea, form, a, select, [data-no-taptap]')) {
+        return;
+      }
+      if (!currentStream?.id || streamEndedNotice) return;
+
+      const now = Date.now();
+      const isDoubleTap = now - lastTapTsRef.current < 340;
+      const isContinuousCombo = auraComboRef.current >= 1 && now - lastComboTapTsRef.current < 900;
+
+      if (!isDoubleTap && !isContinuousCombo) {
+        lastTapTsRef.current = now;
+        return;
+      }
+
+      lastTapTsRef.current = 0;
+      lastComboTapTsRef.current = now;
+
+      const nextCombo = auraComboRef.current + 1;
+      auraComboRef.current = nextCombo;
+      setAuraCombo(nextCombo);
+      setAuraTotalCount((prev) => prev + 1);
+
+      if (auraComboResetTimerRef.current) clearTimeout(auraComboResetTimerRef.current);
+      auraComboResetTimerRef.current = setTimeout(() => {
+        auraComboRef.current = 0;
+        setAuraCombo(0);
+      }, 2200);
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      spawnAuraParticle(e.clientX - rect.left, e.clientY - rect.top, nextCombo);
+      playLikePop();
+
+      pendingAuraRef.current += 1;
+      if (!auraFlushTimerRef.current) {
+        auraFlushTimerRef.current = setTimeout(() => {
+          flushAuraBatch();
+        }, 400);
+      }
+    },
+    [currentStream?.id, streamEndedNotice, spawnAuraParticle, flushAuraBatch]
+  );
+
+  const handleToggleStreamLike = async () => {
+    if (!currentStream?.id || isTogglingLike) return;
+    if (!currentUser || currentUser.id === 'anon') {
+      alert('Inicia sesión para dar Like a este directo.');
+      return;
+    }
+    setIsTogglingLike(true);
+    const optimisticLiked = !hasLikedStream;
+    setHasLikedStream(optimisticLiked);
+    setStreamLikesCount((prev) => Math.max(0, prev + (optimisticLiked ? 1 : -1)));
+    if (optimisticLiked) playLikePop();
+
+    try {
+      const tok = await getSecureToken();
+      const res = await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/like`, {
+        method: 'POST',
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setHasLikedStream(Boolean(data.liked));
+        setStreamLikesCount(Number(data.likesCount || 0));
+      }
+    } catch {
+      setHasLikedStream(!optimisticLiked);
+    } finally {
+      setIsTogglingLike(false);
+    }
+  };
 
   // Escuchar chat en vivo y cartas reveladas vía SSE
   useEffect(() => {
@@ -338,8 +630,51 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       } catch {}
     });
 
+    es.addEventListener('live_stream_ended', (e: any) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.streamId === currentStream.id && !isBroadcasting) {
+          disconnectLiveKit();
+          setStreamEndedNotice('La retransmisión en directo ha finalizado.');
+        }
+      } catch {}
+    });
+
+    es.addEventListener('live_stream_aura', (e: any) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.streamId === currentStream.id) {
+          if (data.batchId && sentBatchIdsRef.current.has(data.batchId)) {
+            return;
+          }
+          if (typeof data.totalAuraCount === 'number') {
+            setAuraTotalCount((prev) => Math.max(prev, data.totalAuraCount));
+          }
+          if (data.senderId !== currentUser?.id) {
+            spawnAuraParticle(
+              window.innerWidth * (0.45 + Math.random() * 0.35),
+              window.innerHeight * 0.65,
+              Number(data.delta || 1) >= 10 ? 20 : 5
+            );
+          }
+        }
+      } catch {}
+    });
+
+    es.addEventListener('live_stream_like', (e: any) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.streamId === currentStream.id && typeof data.totalLikes === 'number') {
+          setStreamLikesCount(data.totalLikes);
+          if (data.userId === currentUser?.id) {
+            setHasLikedStream(Boolean(data.liked));
+          }
+        }
+      } catch {}
+    });
+
     return () => es.close();
-  }, [currentStream?.id]);
+  }, [currentStream?.id, isBroadcasting, disconnectLiveKit, currentUser?.id, spawnAuraParticle]);
 
   const startCameraPreview = async (preferredDeviceId?: string) => {
     setCameraError(null);
@@ -361,14 +696,18 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
       let media: MediaStream | null = null;
 
-      // Intento 1: Vídeo + Audio
+      // Intento 1: Vídeo + Audio con cancelación de eco y supresión de ruido
       try {
         media = await navigator.mediaDevices.getUserMedia({
           video: videoConstraint,
-          audio: true,
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
         });
       } catch {
-        // Intento 2: Solo Vídeo (por si el PC no tiene micrófono o el micrófono está ocupado)
+        // Intento 2: Solo Vídeo (por si el dispositivo no tiene micrófono o está ocupado)
         try {
           media = await navigator.mediaDevices.getUserMedia({
             video: videoConstraint,
@@ -451,35 +790,23 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       }
 
       const hostName = currentUser && currentUser.id !== 'anon' ? currentUser.name : 'Oráculo KABALY';
+      const tok = await getSecureToken();
       const res = await fetch('/api/streams/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
         body: JSON.stringify({
           title: liveTitle.trim() || `Directo Espiritual de ${hostName} ✨`,
           category: liveCategory,
         }),
       });
       const data = await res.json().catch(() => ({}));
-
-      const createdStream: LiveStream =
-        res.ok && data.stream
-          ? data.stream
-          : {
-              id: `live_${Date.now()}`,
-              tarotistaId: currentUser?.id || 'usr_host',
-              tarotistaName: hostName,
-              tarotistaAvatar:
-                currentUser?.avatar ||
-                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-              title: liveTitle.trim() || `Directo Espiritual de ${hostName} ✨`,
-              category: liveCategory,
-              viewersCount: 1,
-              isLive: true,
-              inPrivateConsultation: false,
-              streamVideoUrl:
-                'https://assets.mixkit.co/videos/preview/mixkit-hands-shuffling-a-deck-of-tarot-cards-43403-large.mp4',
-              queueUsers: [],
-            };
+      if (!res.ok || !data.stream) {
+        throw new Error(data.error || 'No se pudo iniciar la retransmisión en el servidor.');
+      }
+      const createdStream: LiveStream = data.stream;
 
       setActiveStream(createdStream);
       setAllStreams((prev) => [createdStream, ...prev.filter((s) => s.id !== createdStream.id)]);
@@ -511,10 +838,16 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
   const handleStopLiveBroadcast = async () => {
     if (!currentStream) return;
+    setConfirmEndBroadcast(false);
+    const endingId = currentStream.id;
     disconnectLiveKit();
     try {
-      await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/end`, {
+      const tok = await getSecureToken();
+      await fetch(`/api/streams/${encodeURIComponent(endingId)}/end`, {
         method: 'POST',
+        headers: {
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
       });
     } catch {}
     if (localStreamRef.current) {
@@ -523,19 +856,49 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     }
     setMediaStream(null);
     setIsBroadcasting(false);
-    onStreamEnded?.(currentStream.id);
-    const remaining = allStreams.filter((s) => s.id !== currentStream.id);
+    onStreamEnded?.(endingId);
+    const remaining = allStreams.filter((s) => s.id !== endingId);
     setAllStreams(remaining);
     setActiveStream(remaining.length > 0 ? remaining[0] : null);
   };
 
-  const handleToggleMic = () => {
+  const handleToggleMic = async () => {
+    const nextMuted = !isMicMuted;
+    if (!nextMuted && (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0)) {
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const newAudioTrack = audioStream.getAudioTracks()[0];
+        if (newAudioTrack) {
+          if (!localStreamRef.current) {
+            localStreamRef.current = audioStream;
+          } else {
+            localStreamRef.current.addTrack(newAudioTrack);
+          }
+          if (livekitRoomRef.current) {
+            await livekitRoomRef.current.localParticipant
+              .publishTrack(newAudioTrack, { source: Track.Source.Microphone })
+              .catch(() => {});
+          }
+          setIsMicMuted(false);
+          return;
+        }
+      } catch {
+        setCameraError('No se pudo acceder al micrófono. Verifica los permisos en tu dispositivo.');
+        return;
+      }
+    }
+
     if (localStreamRef.current) {
       localStreamRef.current.getAudioTracks().forEach((t) => {
-        t.enabled = isMicMuted;
+        t.enabled = !nextMuted;
       });
     }
-    setIsMicMuted(!isMicMuted);
+    if (livekitRoomRef.current) {
+      await livekitRoomRef.current.localParticipant.setMicrophoneEnabled(!nextMuted).catch(() => {});
+    }
+    setIsMicMuted(nextMuted);
   };
 
   const handleToggleCamera = async () => {
@@ -841,10 +1204,20 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   if (!currentStream) {
     return (
       <>
-        <div className="relative w-full h-[calc(100vh-110px)] max-w-md mx-auto bg-[#0B0911] overflow-hidden rounded-2xl border border-[#D4AF37]/30 shadow-2xl flex items-center justify-center p-6 text-center">
+        <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col items-center justify-center p-6 text-center safe-area-pt safe-area-pb">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute top-4 left-4 z-20 w-10 h-10 rounded-full bg-black/55 border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F]"
+              title="Salir de Directos"
+            >
+              <span className="material-symbols-outlined text-xl">arrow_back</span>
+            </button>
+          )}
           <div className="flex flex-col items-center gap-3">
-            <span className="material-symbols-outlined text-4xl text-[#D4AF37]">videocam_off</span>
-            <p className="text-sm text-[#F7E7C1] font-cinzel font-bold">No hay directos activos en este momento</p>
+            <span className="material-symbols-outlined text-5xl text-[#D4AF37]">videocam_off</span>
+            <p className="text-base text-[#F7E7C1] font-cinzel font-bold">No hay directos activos en este momento</p>
             <p className="text-xs text-[#A09BAE] max-w-xs">
               Sé la primera persona en iniciar una transmisión en directo con tu cámara en KABALY LIVE.
             </p>
@@ -856,7 +1229,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
                 }
                 handleOpenGoLiveStudio();
               }}
-              className="gold-gradient-btn px-5 py-2.5 rounded-full text-xs font-bold flex items-center gap-1.5 mt-2"
+              className="gold-gradient-btn px-6 py-3 rounded-full text-xs font-bold flex items-center gap-1.5 mt-2 shadow-xl"
             >
               <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
               <span>Emitir en Directo Ahora</span>
@@ -869,6 +1242,19 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   }
 
   const profile = tarotistaProfiles.find(p => p.id === currentStream.tarotistaId || p.userId === currentStream.tarotistaId);
+  const hostFollowTargetId = profile?.userId || currentStream.tarotistaId;
+  const isOwnStream =
+    isBroadcasting ||
+    (Boolean(currentUser && currentUser.id !== 'anon') &&
+      (hostFollowTargetId === currentUser.id || currentStream.tarotistaId === currentUser.id));
+  const isFollowingHost = isFollowing(hostFollowTargetId);
+  const isFollowCheckLoading = isLoadingFollow(hostFollowTargetId);
+
+  useEffect(() => {
+    if (hostFollowTargetId && !isOwnStream && currentUser && currentUser.id !== 'anon') {
+      ensureRelationship(hostFollowTargetId);
+    }
+  }, [hostFollowTargetId, isOwnStream, currentUser?.id, ensureRelationship]);
   const queueUsers = currentStream.queueUsers || [];
   const isInQueue = queueUsers.some(q => q.id === currentUser.id);
   const userQueueIndex = queueUsers.findIndex(q => q.id === currentUser.id);
@@ -894,9 +1280,13 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
     if (currentUser && currentUser.id !== 'anon') {
       try {
+        const tok = await getSecureToken();
         await fetch(`/api/streams/${encodeURIComponent(currentStream.id)}/chat`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
           body: JSON.stringify({ text: textToSend }),
         });
       } catch {}
@@ -1005,94 +1395,12 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     (currentUser.role === 'tarotista' && profile?.userId === currentUser.id);
 
   return (
-    <div className="w-full max-w-md mx-auto space-y-2.5 pb-6">
-      {/* Top Bar: Room Selector Pills + "🔴 Emitir en Directo" Button */}
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {allStreams.map((s) => {
-            const isSel = s.id === currentStream.id;
-            return (
-              <button
-                key={s.id}
-                onClick={() => setActiveStream(s)}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition-all ${
-                  isSel
-                    ? 'bg-[#24133A] border-[#E5B54F] text-[#F7E7C1] shadow-[0_0_12px_rgba(229,181,79,0.3)]'
-                    : 'bg-[#140B22]/80 border-white/10 text-[#A09BAE] hover:text-white'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                <span>{s.tarotistaName}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Direct 1-Click Camera Toggle Button */}
-          <button
-            onClick={handleQuickCameraLive}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 border transition-all ${
-              mediaStream && useCameraMode && !isCameraOff
-                ? 'bg-emerald-600/30 border-emerald-400 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
-                : 'bg-[#1D1033] border-[#E5B54F]/40 text-[#E5B54F] hover:bg-[#E5B54F] hover:text-[#0B0911]'
-            }`}
-            title="Activar o desactivar mi cámara web en directo"
-          >
-            <span className="material-symbols-outlined text-sm">
-              {mediaStream && useCameraMode && !isCameraOff ? 'videocam' : 'videocam_off'}
-            </span>
-            <span>{mediaStream && useCameraMode && !isCameraOff ? 'Cámara ON' : 'Activar Cámara'}</span>
-          </button>
-
-          {videoDevices.length > 1 && mediaStream && (
-            <button
-              onClick={() => {
-                const idx = videoDevices.findIndex((d) => d.deviceId === selectedDeviceId);
-                const next = videoDevices[(idx + 1) % videoDevices.length];
-                if (next) handleSwitchCameraDevice(next.deviceId);
-              }}
-              className="w-8 h-8 rounded-full bg-[#1D1033] border border-[#E5B54F]/40 text-[#E5B54F] flex items-center justify-center hover:bg-[#E5B54F] hover:text-[#0B0911] transition-all"
-              title="Cambiar de cámara"
-            >
-              <span className="material-symbols-outlined text-sm">cameraswitch</span>
-            </button>
-          )}
-
-          {isBroadcasting ? (
-            <button
-              onClick={handleStopLiveBroadcast}
-              className="bg-red-600 hover:bg-red-500 text-white px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 shadow-[0_0_15px_rgba(220,38,38,0.6)] transition-all"
-            >
-              <span className="material-symbols-outlined text-sm">stop_circle</span>
-              <span>Finalizar ({formatTimer(broadcastSeconds)})</span>
-            </button>
-          ) : (
-            <button
-              onClick={handleOpenGoLiveStudio}
-              className="gold-gradient-btn px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 shadow-lg hover:scale-105 transition-transform"
-            >
-              <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-              <span>Emitir en Directo</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {cameraError && !showGoLiveModal && (
-        <div className="p-2.5 rounded-2xl bg-amber-950/75 border border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-2">
-          <span>{cameraError}</span>
-          <button
-            onClick={() => startCameraPreview()}
-            className="px-3 py-1 rounded-full bg-[#E5B54F] text-[#0B0911] font-bold shrink-0"
-          >
-            Reintentar
-          </button>
-        </div>
-      )}
-
-      {/* Main 9:16 TikTok LIVE Canvas */}
-      <div className="relative w-full h-[calc(100vh-165px)] min-h-[540px] bg-[#0B0911] overflow-hidden rounded-3xl border border-[#E5B54F]/35 shadow-2xl flex flex-col justify-between">
+    <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col justify-between select-none">
+      {/* Main 100% Full-Screen Immersive Video Background with Continuous Tap-Tap Aura */}
+      <div
+        onPointerUp={handleStageTap}
+        className="relative w-full h-full flex flex-col justify-between safe-area-pt safe-area-pb"
+      >
         {/* Background Video: Local WebRTC Camera (Broadcaster) -> Remote LiveKit Stream (Viewer) -> Ambient Fallback */}
         <div className="absolute inset-0 z-0 bg-[#08040E]">
           <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
@@ -1125,9 +1433,161 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
               className="w-full h-full object-cover brightness-75"
             />
           ) : null}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0911] via-transparent to-black/60 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0911]/85 via-transparent to-black/55 pointer-events-none" />
           <PixiCosmicOverlay active={!prefersReducedMotion} burst={Boolean(activeGiftAnim) || flameBurst} />
         </div>
+
+        {/* Partículas luminosas Aura (GPU-accelerated) */}
+        {auraParticles.map((p) => (
+          <div
+            key={p.id}
+            style={{
+              left: `${p.x}px`,
+              top: `${p.y}px`,
+              '--aura-dx': `${p.dx}px`,
+              color: p.color,
+              fontSize: `${p.size}px`,
+              textShadow: `0 0 14px ${p.color}`,
+            } as React.CSSProperties}
+            className="absolute z-30 kabaly-aura-particle select-none"
+          >
+            ✦
+          </div>
+        ))}
+
+        {/* Badge flotante de Combo Aura (×10, ×20, ×50, ×100...) */}
+        {auraCombo >= 2 && (
+          <div
+            className={`absolute right-4 bottom-36 z-30 pointer-events-none px-4 py-1.5 rounded-full backdrop-blur-md border font-cinzel font-extrabold tracking-wider transition-transform ${
+              auraCombo >= 100
+                ? 'bg-gradient-to-r from-[#E5B54F] via-[#F7E7C1] to-[#8B5CF6] text-[#0B0911] border-white scale-125 shadow-[0_0_28px_rgba(229,181,79,0.95)]'
+                : auraCombo >= 50
+                ? 'bg-[#5A2D82]/90 text-[#F7E7C1] border-[#E5B54F] scale-115 shadow-[0_0_22px_rgba(139,92,246,0.85)]'
+                : auraCombo >= 10
+                ? 'bg-[#24133A]/90 text-[#E5B54F] border-[#E5B54F]/80 scale-105 shadow-[0_0_14px_rgba(229,181,79,0.65)]'
+                : 'bg-black/65 text-[#F7E7C1] border-[#E5B54F]/45 text-xs'
+            }`}
+          >
+            ✦ Aura ×{auraCombo}
+          </div>
+        )}
+
+        {/* Clean View Floating Toggle when overlays are hidden */}
+        {hideOverlays && (
+          <button
+            type="button"
+            onClick={() => setHideOverlays(false)}
+            className="absolute top-4 right-4 z-40 px-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-base text-[#E5B54F]">visibility</span>
+            <span>Mostrar interfaz</span>
+          </button>
+        )}
+
+        {/* Top Floating Controls Bar (Exit, Room Pills, Camera/GoLive, Hide Overlays) */}
+        {!hideOverlays && (
+          <div className="relative z-20 flex items-center justify-between gap-2 px-3 pt-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isBroadcasting) {
+                      setConfirmEndBroadcast(true);
+                    } else {
+                      disconnectLiveKit();
+                      onClose();
+                    }
+                  }}
+                  className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F] shrink-0"
+                  title={isBroadcasting ? 'Finalizar directo' : 'Salir del Directo'}
+                >
+                  <span className="material-symbols-outlined text-lg">arrow_back</span>
+                </button>
+              )}
+              {allStreams.map((s) => {
+                const isSel = s.id === currentStream.id;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => setActiveStream(s)}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition-all ${
+                      isSel
+                        ? 'bg-[#24133A]/90 border-[#E5B54F] text-[#F7E7C1]'
+                        : 'bg-black/50 border-white/15 text-white/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                    <span>{s.tarotistaName}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setHideOverlays(true)}
+                className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F]"
+                title="Ocultar interfaz (Vista limpia)"
+              >
+                <span className="material-symbols-outlined text-base">visibility_off</span>
+              </button>
+
+              {isBroadcasting ? (
+                <button
+                  onClick={() => setConfirmEndBroadcast(true)}
+                  className="bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-full text-[11px] font-extrabold flex items-center gap-1 shrink-0 shadow-lg"
+                >
+                  <span className="material-symbols-outlined text-sm">stop_circle</span>
+                  <span>Fin ({formatTimer(broadcastSeconds)})</span>
+                </button>
+              ) : (
+                <button
+                  onClick={handleOpenGoLiveStudio}
+                  className="gold-gradient-btn px-3 py-1.5 rounded-full text-[11px] font-extrabold flex items-center gap-1 shrink-0 shadow-lg"
+                >
+                  <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+                  <span>Emitir LIVE</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {audioPlaybackBlocked && !isBroadcasting && (
+          <div className="relative z-30 mx-3 mt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={handleUnlockAudio}
+              className="px-4 py-2 rounded-full bg-[#E5B54F] text-[#0B0911] text-xs font-extrabold flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,181,79,0.7)] animate-pulse"
+            >
+              <span className="material-symbols-outlined text-base">volume_up</span>
+              <span>Activar sonido del directo</span>
+            </button>
+          </div>
+        )}
+
+        {isReconnecting && (
+          <div className="relative z-30 mx-3 mt-1 flex justify-center">
+            <div className="px-3.5 py-1 rounded-full bg-amber-950/90 border border-amber-400/50 text-amber-200 text-[11px] font-bold flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+              <span>Reconectando audio y vídeo...</span>
+            </div>
+          </div>
+        )}
+
+        {cameraError && !showGoLiveModal && !hideOverlays && (
+          <div className="relative z-20 mx-3 p-2.5 rounded-2xl bg-amber-950/80 border border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-2">
+            <span>{cameraError}</span>
+            <button
+              onClick={() => startCameraPreview()}
+              className="px-3 py-1 rounded-full bg-[#E5B54F] text-[#0B0911] font-bold shrink-0"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
 
         {/* Interactive Drawn Tarot Card Overlay in Center of Live Stream */}
         {activeDrawnCard && (
@@ -1176,7 +1636,8 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       )}
 
       {/* Top Header Controls */}
-      <header className="relative z-20 flex justify-between items-center px-4 py-3">
+      {!hideOverlays && (
+      <header className="live-immersive-hud live-immersive-header relative z-20 flex justify-between items-center px-3 py-2">
         {/* Profile Mini Card */}
         <div className="glass-card rounded-full pl-1.5 pr-4 py-1 flex items-center gap-2.5">
           <div
@@ -1202,41 +1663,57 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
               {isBroadcasting ? `EN VIVO • ${formatTimer(broadcastSeconds)}` : 'DIRECTO EN VIVO'}
             </span>
           </div>
-          <button
-            onClick={async () => {
-              const targetId = profile?.userId || currentStream.tarotistaId;
-              setIsFollowingHost(!isFollowingHost);
-              await fetch(`/api/users/${encodeURIComponent(targetId)}/follow`, {
-                method: isFollowingHost ? 'DELETE' : 'POST',
-              }).catch(() => {});
-            }}
-            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border transition ${
-              isFollowingHost
-                ? 'bg-[#1A1026] text-[#F7E7C1]/80 border-[#D4AF37]/30'
-                : 'bg-[#5A2D82] text-[#D4AF37] border-[#D4AF37]/30 hover:brightness-110'
-            }`}
-          >
-            {isFollowingHost ? '✓ Siguiendo' : 'Seguir'}
-          </button>
+          {!isOwnStream && (
+            <button
+              type="button"
+              disabled={isFollowCheckLoading}
+              onClick={async () => {
+                if (!currentUser || currentUser.id === 'anon') {
+                  alert('Inicia sesión para seguir a este creador.');
+                  return;
+                }
+                await toggleFollow(hostFollowTargetId);
+              }}
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border transition disabled:opacity-60 ${
+                isFollowCheckLoading
+                  ? 'bg-black/40 text-[#A7A7A7] border-white/15'
+                  : isFollowingHost
+                  ? 'bg-[#1A1026] text-[#F7E7C1]/85 border-[#D4AF37]/40'
+                  : 'bg-[#5A2D82] text-[#D4AF37] border-[#D4AF37]/30 hover:brightness-110'
+              }`}
+            >
+              {isFollowCheckLoading ? '···' : isFollowingHost ? '✓ Siguiendo' : 'Seguir'}
+            </button>
+          )}
         </div>
 
-        {/* Viewer count & Queue Badge */}
-        <div className="flex items-center gap-2">
-          <div className="glass-card px-3 py-1 rounded-full flex items-center gap-1.5 text-xs text-[#F7E7C1]">
+        {/* Viewer count, Total Aura Badge & Queue Badge */}
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          <div
+            className="glass-card px-2.5 py-1 rounded-full flex items-center gap-1 text-xs text-[#E5B54F] border border-[#E5B54F]/35"
+            title="Auras recibidas en este directo (doble toque en pantalla)"
+          >
+            <span className="material-symbols-outlined text-sm filled">auto_awesome</span>
+            <span className="font-bold">{auraTotalCount.toLocaleString()}</span>
+          </div>
+
+          <div className="glass-card px-2.5 py-1 rounded-full flex items-center gap-1 text-xs text-[#F7E7C1]">
             <span className="material-symbols-outlined text-red-500 text-sm filled">visibility</span>
             <span className="font-bold">{currentStream.viewersCount || 1}</span>
           </div>
 
           {/* Queue Indicator Badge */}
-          <div className="glass-card px-3 py-1 rounded-full flex items-center gap-1 text-xs text-[#D4AF37]">
+          <div className="glass-card px-2.5 py-1 rounded-full flex items-center gap-1 text-xs text-[#D4AF37]">
             <span className="material-symbols-outlined text-sm">groups</span>
             <span className="font-bold">Cola: {queueUsers.length}</span>
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Content Area: Floating Live Chat */}
-      <main className="relative z-10 flex-1 flex flex-col justify-end px-4 pb-20 overflow-hidden">
+      {!hideOverlays && (
+      <main className="relative z-10 flex-1 flex flex-col justify-end px-3 pb-2 overflow-hidden">
         {/* Floating Chat Box */}
         <div className="max-w-[300px] max-h-[220px] overflow-y-auto no-scrollbar space-y-2 mb-2">
           {chatMessages.map((msg) => (
@@ -1280,9 +1757,11 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
           </div>
         )}
       </main>
+      )}
 
       {/* Bottom Floating Interaction Bar */}
-      <footer className="relative z-20 p-3 pb-4 bg-[#0B0911]/90 backdrop-blur-xl border-t border-[#D4AF37]/20 flex flex-col gap-2">
+      {!hideOverlays && (
+      <footer className="live-immersive-hud relative z-20 p-3 pb-4 bg-gradient-to-t from-black/85 via-black/50 to-transparent flex flex-col gap-2">
         {/* Broadcaster Live Studio Controls Bar (Visible when YOU are broadcasting) */}
         {isTarotistaOwner && (
           <div className="flex items-center justify-between gap-1.5 bg-[#1A0E2E]/90 border border-[#E5B54F]/40 rounded-2xl p-2 mb-1">
@@ -1386,21 +1865,22 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
             <span>{isInQueue ? 'En Cola' : '+ Cola'}</span>
           </button>
 
-          {/* Live Sacred Flame Tap Button */}
+          {/* Independent Traditional Like Button */}
           <button
             type="button"
-            onClick={() => {
-              setLiveFlamesCount(c => c + 1);
-              setFlameBurst(true);
-              setTimeout(() => setFlameBurst(false), 450);
-            }}
-            className={`px-3 py-2 rounded-full bg-[#1A1026] border border-[#D4AF37]/40 text-[#D4AF37] text-xs font-bold flex items-center gap-1 transition-transform ${
-              flameBurst ? 'scale-125 shadow-[0_0_16px_#D4AF37]' : 'hover:scale-105'
+            onClick={handleToggleStreamLike}
+            disabled={isTogglingLike}
+            className={`px-3 py-2 rounded-full border text-xs font-bold flex items-center gap-1 transition-all ${
+              hasLikedStream
+                ? 'bg-rose-600/25 border-rose-400 text-rose-300 shadow-[0_0_14px_rgba(244,63,94,0.45)]'
+                : 'bg-[#1A1026] border-[#D4AF37]/40 text-[#F7E7C1] hover:border-rose-400/60'
             }`}
-            title="Enviar Llama Sagrada al Directo"
+            title={hasLikedStream ? 'Quitar Me gusta' : 'Dar Me gusta'}
           >
-            <span>🔥</span>
-            <span className="text-[10px]">{liveFlamesCount}</span>
+            <span className={`material-symbols-outlined text-sm ${hasLikedStream ? 'filled text-rose-400' : ''}`}>
+              favorite
+            </span>
+            <span>{streamLikesCount}</span>
           </button>
 
           {/* Gift Drawer Trigger */}
@@ -1416,12 +1896,13 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
         {/* Main CTA: Book Private Reading */}
         <button
           onClick={() => onBookConsultation && onBookConsultation(currentStream.tarotistaId)}
-          className="w-full bg-gradient-to-r from-[#5A2D82] to-[#2E1B47] border border-[#D4AF37]/50 text-[#F7E7C1] font-bold py-3 rounded-xl text-xs uppercase tracking-widest flex items-center justify-center gap-2 gold-glow hover:brightness-110 active:scale-95 transition-all"
+          className="kabaly-purple-btn w-full bg-[#7854A3] border border-[#7854A3] text-white font-bold py-3 rounded-xl text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg hover:brightness-110 active:scale-95 transition-all"
         >
-          <span className="material-symbols-outlined text-[#D4AF37] filled">bolt</span>
-          Reservar Consulta Privada 1:1 (€{(profile?.pricePerMinEur ?? 1.50).toFixed(2)}/min)
+          <span className="material-symbols-outlined text-white filled">bolt</span>
+          <span>Reservar Consulta Privada 1:1 (€{(profile?.pricePerMinEur ?? 1.50).toFixed(2)}/min)</span>
         </button>
       </footer>
+      )}
 
       {/* Gift Drawer Modal */}
       {showGiftDrawer && (
@@ -1456,6 +1937,72 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmación para Finalizar el Directo (Solo Anfitrión) */}
+      {confirmEndBroadcast && (
+        <div className="absolute inset-0 z-50 bg-[#0B0911]/90 backdrop-blur-xl flex items-center justify-center p-4">
+          <div className="bg-[#1A1026] border-2 border-red-500/60 rounded-3xl p-6 max-w-sm w-full text-center space-y-4 shadow-2xl">
+            <div className="w-14 h-14 rounded-full bg-red-600/20 border border-red-500/50 mx-auto flex items-center justify-center">
+              <span className="material-symbols-outlined text-3xl text-red-400">stop_circle</span>
+            </div>
+            <div>
+              <h3 className="font-cinzel text-base font-bold text-[#F7E7C1]">
+                ¿Finalizar retransmisión en directo?
+              </h3>
+              <p className="text-xs text-[#A7A7A7] mt-1.5 leading-relaxed">
+                Se desconectará a todos los espectadores, se apagará tu cámara y micrófono y desaparecerá el indicador «EN DIRECTO».
+              </p>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmEndBroadcast(false)}
+                className="flex-1 py-2.5 rounded-xl border border-white/20 text-xs font-bold text-white/85 hover:text-white"
+              >
+                Seguir emitiendo
+              </button>
+              <button
+                type="button"
+                onClick={handleStopLiveBroadcast}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold uppercase tracking-wider shadow-lg"
+              >
+                Finalizar Directo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Aviso de Directo Finalizado para Espectadores */}
+      {streamEndedNotice && !isBroadcasting && (
+        <div className="absolute inset-0 z-50 bg-[#0B0911]/92 backdrop-blur-xl flex items-center justify-center p-4">
+          <div className="bg-[#1A1026] border border-[#E5B54F]/50 rounded-3xl p-6 max-w-sm w-full text-center space-y-4 shadow-2xl">
+            <span className="material-symbols-outlined text-4xl text-[#E5B54F]">sensors_off</span>
+            <div>
+              <h3 className="font-cinzel text-base font-bold text-[#F7E7C1]">Directo finalizado</h3>
+              <p className="text-xs text-[#A7A7A7] mt-1.5 leading-relaxed">{streamEndedNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const endedId = currentStream.id;
+                setStreamEndedNotice(null);
+                const remaining = allStreams.filter((s) => s.id !== endedId);
+                setAllStreams(remaining);
+                if (remaining.length > 0) {
+                  setActiveStream(remaining[0]);
+                } else {
+                  setActiveStream(null);
+                  onClose?.();
+                }
+              }}
+              className="gold-gradient-btn w-full py-2.5 rounded-full text-xs font-extrabold uppercase tracking-wider"
+            >
+              Continuar
+            </button>
           </div>
         </div>
       )}

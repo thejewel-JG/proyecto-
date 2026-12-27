@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../db/database';
 import { ActiveSessionInfo, UserPreferences } from '../types';
+import { getDefaultAvatarForGender, resolveUserAvatar } from '../utils/defaultAvatars';
 
 export interface UserSessionData {
   id: string;
@@ -16,6 +17,7 @@ export interface UserSessionData {
   preferences?: UserPreferences;
   role: 'cliente' | 'tarotista' | 'admin';
   avatar: string;
+  gender?: 'female' | 'male' | 'neutral' | 'unspecified';
   coverImage?: string;
   handle?: string;
   bio?: string;
@@ -39,7 +41,7 @@ export interface UserSessionData {
 export const SESSION_COOKIE_NAME = 'kabaly_session';
 export const SESSION_DURATION_DAYS = 365;
 
-const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200';
+const DEFAULT_AVATAR = '/avatars/kabaly-spirit.jpg';
 
 export function mapRowToUserSessionData(row: any): UserSessionData {
   let parsedPrefs: UserPreferences | undefined;
@@ -61,7 +63,8 @@ export function mapRowToUserSessionData(row: any): UserSessionData {
     lastLoginAt: row.last_login_at || undefined,
     preferences: parsedPrefs,
     role: row.role,
-    avatar: row.avatar || DEFAULT_AVATAR,
+    avatar: resolveUserAvatar(row.avatar, row.gender),
+    gender: row.gender || 'unspecified',
     coverImage: row.cover_image || undefined,
     handle: row.handle || undefined,
     bio: row.bio || undefined,
