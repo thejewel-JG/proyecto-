@@ -227,23 +227,33 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     }
   }, [mediaStream, showGoLiveModal, isBroadcasting, useCameraMode, isCameraOff]);
 
-  const attachPreviewVideoRef = (el: HTMLVideoElement | null) => {
+  const attachPreviewVideoRef = useCallback((el: HTMLVideoElement | null) => {
     previewVideoRef.current = el;
-    const s = mediaStream || localStreamRef.current;
-    if (el && s && el.srcObject !== s) {
-      el.srcObject = s;
+    const s = localStreamRef.current;
+    if (el && s) {
+      el.muted = true;
+      el.playsInline = true;
+      el.setAttribute('webkit-playsinline', 'true');
+      if (el.srcObject !== s) {
+        el.srcObject = s;
+      }
       el.play().catch(() => {});
     }
-  };
+  }, []);
 
-  const attachLiveVideoRef = (el: HTMLVideoElement | null) => {
+  const attachLiveVideoRef = useCallback((el: HTMLVideoElement | null) => {
     liveVideoRef.current = el;
-    const s = mediaStream || localStreamRef.current;
-    if (el && s && el.srcObject !== s) {
-      el.srcObject = s;
+    const s = localStreamRef.current;
+    if (el && s) {
+      el.muted = true;
+      el.playsInline = true;
+      el.setAttribute('webkit-playsinline', 'true');
+      if (el.srcObject !== s) {
+        el.srcObject = s;
+      }
       el.play().catch(() => {});
     }
-  };
+  }, []);
 
   const disconnectLiveKit = useCallback(() => {
     if (livekitRoomRef.current) {
@@ -300,14 +310,19 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.token || !data.url) return;
 
-        const room = new Room({ adaptiveStream: true, dynacast: true });
+        const room = new Room({ adaptiveStream: false, dynacast: true });
         livekitRoomRef.current = room;
 
         const attachTrack = (track: any) => {
           if (track.kind === Track.Kind.Video && remoteVideoRef.current) {
-            track.detach(remoteVideoRef.current);
-            track.attach(remoteVideoRef.current);
+            const vEl = remoteVideoRef.current;
+            vEl.muted = true;
+            vEl.playsInline = true;
+            vEl.setAttribute('webkit-playsinline', 'true');
+            track.detach(vEl);
+            track.attach(vEl);
             setHasRemoteVideo(true);
+            vEl.play().catch(() => {});
           } else if (track.kind === Track.Kind.Audio && remoteAudioRef.current) {
             track.detach(remoteAudioRef.current);
             track.attach(remoteAudioRef.current);
@@ -692,7 +707,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       const targetDeviceId = preferredDeviceId ?? selectedDeviceId;
       const videoConstraint: any = targetDeviceId
         ? { deviceId: { exact: targetDeviceId } }
-        : { width: { ideal: 1280 }, height: { ideal: 720 } };
+        : { facingMode: { ideal: 'user' }, width: { ideal: 720 }, height: { ideal: 1280 } };
 
       let media: MediaStream | null = null;
 
@@ -1407,10 +1422,13 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
           <video
             ref={remoteVideoRef}
             autoPlay
+            muted
             playsInline
             style={{ filter: activeAuraCss }}
-            className={`w-full h-full object-cover ${
-              !(mediaStream && useCameraMode && !isCameraOff) && hasRemoteVideo ? 'block' : 'hidden'
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+              !(mediaStream && useCameraMode && !isCameraOff) && hasRemoteVideo
+                ? 'opacity-100'
+                : 'opacity-0 pointer-events-none'
             }`}
           />
           {mediaStream && useCameraMode && !isCameraOff ? (
