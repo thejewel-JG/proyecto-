@@ -1861,7 +1861,7 @@ export async function createServerApp() {
         } catch {}
       }
     }
-  }, 15000);
+  }, 15000).unref();
 
   // 9.3e Finalizar directo en vivo (solo anfitrión propietario o admin)
   app.post('/api/streams/:id/end', requireAuth, async (req, res) => {

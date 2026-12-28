@@ -8614,7 +8614,7 @@ async function createServerApp() {
         }
       }
     }
-  }, 15e3);
+  }, 15e3).unref();
   app.post("/api/streams/:id/end", requireAuth, async (req2, res) => {
     try {
       const db = await getDb();
