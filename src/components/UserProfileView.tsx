@@ -886,7 +886,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         </div>
 
         {/* Row 5: Instagram + TikTok Icon Tab Bar inside Profile Card */}
-        <div className="flex border-t border-white/10 bg-[#120A20]/60 overflow-x-auto no-scrollbar">
+        <div className="kabaly-profile-tabs flex border-t border-white/10 bg-[#120A20]/60 overflow-x-auto no-scrollbar">
           {[
             { id: 'publicaciones', label: 'Posts', icon: 'grid_on', count: myPosts.length },
             { id: 'guardados', label: 'Guardados', icon: 'bookmark', count: savedPosts.length },

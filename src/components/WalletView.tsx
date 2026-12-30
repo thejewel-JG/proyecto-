@@ -285,7 +285,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
         <button
           onClick={onOpenSpendingLimits}
-          className="flex items-center gap-1 bg-[#2E1B47]/60 border border-[#D4AF37]/30 px-3 py-1.5 rounded-full text-[10px] font-bold text-[#D4AF37] hover:border-[#D4AF37] transition-all"
+          className="kabaly-purple-btn flex items-center gap-1 bg-[#7854A3] border border-[#7854A3] px-3 py-1.5 rounded-full text-[10px] font-bold text-white hover:brightness-110 transition-all shadow-sm"
         >
           <span className="material-symbols-outlined text-xs">tune</span>
           <span>Límites de Gasto</span>
@@ -293,7 +293,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
       </div>
 
       {/* Banner de Modo de Pruebas / Sandbox */}
-      <div className="mb-6 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-200">
+      <div className="kabaly-sandbox-banner mb-6 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-200">
         <div className="flex items-center gap-2">
           <span className="material-symbols-outlined text-base text-amber-400">science</span>
           <span>

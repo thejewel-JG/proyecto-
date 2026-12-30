@@ -285,6 +285,8 @@ html.theme-day .wallet-hero-card {
   color: #FFFFFF !important;
   border-color: rgba(120, 84, 163, 0.4) !important;
 }
+html.theme-day .wallet-hero-card div,
+html.theme-day .wallet-hero-card span,
 html.theme-day .wallet-hero-card .text-\[\#F7E7C1\],
 html.theme-day .wallet-hero-card .text-\[\#A7A7A7\],
 html.theme-day .wallet-hero-card .text-\[\#A09BAE\] {
@@ -294,9 +296,25 @@ html.theme-day .wallet-hero-card .text-\[\#D4AF37\],
 html.theme-day .wallet-hero-card .text-\[\#E5B54F\] {
   color: #FDE68A !important;
 }
-html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/60 {
-  background-color: rgba(48, 35, 62, 0.28) !important;
-  border-color: rgba(255, 255, 255, 0.22) !important;
+html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/60,
+html.theme-day .wallet-hero-card .bg-\[\#0B0911\]\/40 {
+  background-color: rgba(48, 35, 62, 0.34) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+}
+
+/* Barra de pestañas de Perfil en Modo Día */
+html.theme-day .kabaly-profile-tabs {
+  background-color: var(--kabaly-surface) !important;
+  border-color: rgba(120, 84, 163, 0.2) !important;
+}
+html.theme-day .kabaly-sandbox-banner {
+  background-color: #FEF3C7 !important;
+  border-color: #D97706 !important;
+  color: #78350F !important;
+}
+html.theme-day .kabaly-sandbox-banner span,
+html.theme-day .kabaly-sandbox-banner strong {
+  color: #78350F !important;
 }
 
 /* Tarjetas KPI y Creator Studio (Insights) en Modo Día */
