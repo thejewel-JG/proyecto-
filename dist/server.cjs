@@ -2197,10 +2197,12 @@ function buildHomepageMarkdown(origin) {
 
 > Con\xE9ctate con or\xE1culos, tarotistas y gu\xEDas espirituales verificados en tiempo real. Directos interactivos, publicaciones, historias y consultas privadas 1:1 en Web, iOS y Android.
 
-## Qu\xE9 ofrece KABALY
+## Qu\xE9 ofrece KABALY y Tarifas P\xFAblicas
+- **Acceso, Directos y Reacciones \xABAura\xBB:** Gratuitos.
 - **Directos en Vivo (WebRTC):** Retransmisiones interactivas con audio y v\xEDdeo en tiempo real, chat comunitario, reacciones \xABAura\xBB y regalos virtuales.
 - **Publicaciones e Historias:** Reels, carruseles de cartas y contenido espiritual compartido por creadores verificados.
-- **Consultas Privadas 1:1:** Sesiones reservadas con tarotistas y gu\xEDas verificados.
+- **Consultas Privadas 1:1:** Sesiones reservadas con tarotistas verificados desde **1,50 \u20AC/min**.
+- **Packs de Monedas Astrales:** Pack Intro (50 monedas \xB7 4,99 \u20AC), Pack Maestro (200 monedas \xB7 19,99 \u20AC), Pack Astral (500 monedas \xB7 45,99 \u20AC) y Pack Gal\xE1ctico (1.000 monedas \xB7 84,99 \u20AC).
 - **Comunidad Segura:** Cuentas verificadas, control de privacidad, bloqueos y protecci\xF3n de datos conforme al RGPD.
 
 ## Enlaces oficiales

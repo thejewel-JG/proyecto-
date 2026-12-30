@@ -37,10 +37,12 @@ export function buildHomepageMarkdown(origin: string): string {
 
 > Conéctate con oráculos, tarotistas y guías espirituales verificados en tiempo real. Directos interactivos, publicaciones, historias y consultas privadas 1:1 en Web, iOS y Android.
 
-## Qué ofrece KABALY
+## Qué ofrece KABALY y Tarifas Públicas
+- **Acceso, Directos y Reacciones «Aura»:** Gratuitos.
 - **Directos en Vivo (WebRTC):** Retransmisiones interactivas con audio y vídeo en tiempo real, chat comunitario, reacciones «Aura» y regalos virtuales.
 - **Publicaciones e Historias:** Reels, carruseles de cartas y contenido espiritual compartido por creadores verificados.
-- **Consultas Privadas 1:1:** Sesiones reservadas con tarotistas y guías verificados.
+- **Consultas Privadas 1:1:** Sesiones reservadas con tarotistas verificados desde **1,50 €/min**.
+- **Packs de Monedas Astrales:** Pack Intro (50 monedas · 4,99 €), Pack Maestro (200 monedas · 19,99 €), Pack Astral (500 monedas · 45,99 €) y Pack Galáctico (1.000 monedas · 84,99 €).
 - **Comunidad Segura:** Cuentas verificadas, control de privacidad, bloqueos y protección de datos conforme al RGPD.
 
 ## Enlaces oficiales
