@@ -8,6 +8,20 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     build: {
       target: 'es2022',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('react') || id.includes('react-dom')) return 'vendor-react';
+            if (id.includes('pixi.js')) return 'vendor-pixi';
+            if (id.includes('fabric')) return 'vendor-fabric';
+            if (id.includes('livekit-client')) return 'vendor-livekit';
+            if (id.includes('lottie-web')) return 'vendor-lottie';
+            if (id.includes('hls.js')) return 'vendor-hls';
+            if (id.includes('@mediapipe')) return 'vendor-mediapipe';
+          },
+        },
+      },
     },
     resolve: {
       alias: {

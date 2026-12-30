@@ -18,22 +18,22 @@ import {
 import { Navbar } from './components/Navbar';
 import { BottomNav, MainTab } from './components/BottomNav';
 import { FeedView } from './components/FeedView';
-import { LiveStreamView } from './components/LiveStreamView';
-import { TarotistaProfileView } from './components/TarotistaProfileView';
-import { ConsultationRoomView } from './components/ConsultationRoomView';
-import { WalletView } from './components/WalletView';
-import { UserProfileView } from './components/UserProfileView';
-import { AstraAiView } from './components/AstraAiView';
-import { AdminPanel } from './components/AdminPanel';
+const LiveStreamView = React.lazy(() => import('./components/LiveStreamView').then((m) => ({ default: m.LiveStreamView })));
+const TarotistaProfileView = React.lazy(() => import('./components/TarotistaProfileView').then((m) => ({ default: m.TarotistaProfileView })));
+const ConsultationRoomView = React.lazy(() => import('./components/ConsultationRoomView').then((m) => ({ default: m.ConsultationRoomView })));
+const WalletView = React.lazy(() => import('./components/WalletView').then((m) => ({ default: m.WalletView })));
+const UserProfileView = React.lazy(() => import('./components/UserProfileView').then((m) => ({ default: m.UserProfileView })));
+const AstraAiView = React.lazy(() => import('./components/AstraAiView').then((m) => ({ default: m.AstraAiView })));
+const AdminPanel = React.lazy(() => import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel })));
 import { AuthModal } from './components/AuthModal';
 import { AuthView } from './components/AuthView';
 import { FollowProvider } from './context/FollowContext';
-import { SpendingLimitsModal } from './components/SpendingLimitsModal';
-import { BookConsultationModal } from './components/BookConsultationModal';
-import { CreatePostModal } from './components/CreatePostModal';
-import { MessagesView } from './components/MessagesView';
+const SpendingLimitsModal = React.lazy(() => import('./components/SpendingLimitsModal').then((m) => ({ default: m.SpendingLimitsModal })));
+const BookConsultationModal = React.lazy(() => import('./components/BookConsultationModal').then((m) => ({ default: m.BookConsultationModal })));
+const CreatePostModal = React.lazy(() => import('./components/CreatePostModal').then((m) => ({ default: m.CreatePostModal })));
+const MessagesView = React.lazy(() => import('./components/MessagesView').then((m) => ({ default: m.MessagesView })));
 import { NotificationsDrawer } from './components/NotificationsDrawer';
-import { PublicUserProfileView } from './components/PublicUserProfileView';
+const PublicUserProfileView = React.lazy(() => import('./components/PublicUserProfileView').then((m) => ({ default: m.PublicUserProfileView })));
 import { LegalModal, LegalTab } from './components/LegalModal';
 import { SacredFlameIcon, CrystalBallIcon, AstralCompassIcon, SolomonStarIcon } from './components/EsotericIcons';
 import { getSecureToken, initNativeShell, saveKnownAccount, saveSecureToken } from './utils/nativeBridge';
@@ -707,6 +707,7 @@ export const App: React.FC = () => {
         setActiveTab('live');
       }}
     >
+    <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-[#FAF7F2] text-[#7854A3] font-cinzel text-sm">Cargando KABALY ✦</div>}>
     <div className="min-h-screen bg-[#0B0911] text-[#F7E7C1] font-manrope selection:bg-[#D4AF37] selection:text-[#0B0911] relative overflow-x-hidden">
       {/* Top Navigation (oculta en modo inmersivo Directos o Estudio de Creación) */}
       {(currentUser || isGuestExploring) && !selectedTarotistaId && activeTab !== 'live' && !showCreatePostModal && (
@@ -1522,6 +1523,7 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </React.Suspense>
     </LiveStatusProvider>
     </FollowProvider>
   );

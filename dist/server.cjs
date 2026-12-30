@@ -10057,7 +10057,16 @@ async function startServer() {
     const distPath = import_path4.default.join(process.cwd(), "dist");
     const indexHtmlPath = import_path4.default.join(distPath, "index.html");
     if (import_fs5.default.existsSync(distPath)) {
-      app.use(import_express.default.static(distPath));
+      app.use(
+        import_express.default.static(distPath, {
+          maxAge: "7d",
+          setHeaders: (res, filePath) => {
+            if (filePath.includes(`${import_path4.default.sep}assets${import_path4.default.sep}`)) {
+              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            }
+          }
+        })
+      );
     }
     app.get("*", (req2, res) => {
       if (req2.path.startsWith("/api/")) {
