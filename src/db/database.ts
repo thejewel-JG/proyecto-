@@ -243,8 +243,23 @@ async function createSqliteFallback(sqlitePath: string): Promise<IDatabase> {
 
 export async function initDatabase(customPath?: string): Promise<IDatabase> {
   const isProd = process.env.NODE_ENV === 'production';
-  const hasMysqlConfig = !!(process.env.DB_PASSWORD && process.env.DB_PASSWORD !== 'TU_PASSWORD_AQUI');
-  const dbClient = process.env.DB_CLIENT || (isProd || hasMysqlConfig ? 'mysql' : 'sqlite');
+  const rawDatabaseUrl = !customPath && process.env.NODE_ENV !== 'test' ? (process.env.DATABASE_URL || '') : '';
+  let urlMysql: { host: string; port: number; user: string; password: string; database: string } | null = null;
+  if (rawDatabaseUrl.startsWith('mysql://')) {
+    try {
+      const parsed = new URL(rawDatabaseUrl);
+      urlMysql = {
+        host: parsed.hostname || '127.0.0.1',
+        port: parsed.port ? parseInt(parsed.port, 10) : 3306,
+        user: decodeURIComponent(parsed.username),
+        password: decodeURIComponent(parsed.password),
+        database: parsed.pathname.replace(/^\//, ''),
+      };
+    } catch {}
+  }
+
+  const hasMysqlConfig = !!(urlMysql || (process.env.DB_PASSWORD && process.env.DB_PASSWORD !== 'TU_PASSWORD_AQUI'));
+  const dbClient = urlMysql ? 'mysql' : (process.env.DB_CLIENT || (isProd || hasMysqlConfig ? 'mysql' : 'sqlite'));
   let sqlitePath = customPath || process.env.SQLITE_PATH || path.join(process.cwd(), 'kabaly.db');
   if (!customPath && !fs.existsSync(path.dirname(sqlitePath))) {
     const candidates = [
@@ -256,12 +271,12 @@ export async function initDatabase(customPath?: string): Promise<IDatabase> {
   }
 
   if (dbClient === 'mysql' && !customPath) {
-    const configuredHost = process.env.DB_HOST || '127.0.0.1';
+    const configuredHost = urlMysql?.host || process.env.DB_HOST || '127.0.0.1';
     const hostsToTry = configuredHost === '127.0.0.1' ? ['127.0.0.1', 'localhost'] : [configuredHost];
-    const user = process.env.DB_USER || 'u141101294_kabaly';
-    const password = process.env.DB_PASSWORD || 'Wattpad_3317';
-    const database = process.env.DB_NAME || 'u141101294_kabaly';
-    const port = process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306;
+    const user = urlMysql?.user || process.env.DB_USER || 'u141101294_kabaly';
+    const password = urlMysql?.password || process.env.DB_PASSWORD || 'Wattpad_3317';
+    const database = urlMysql?.database || process.env.DB_NAME || 'u141101294_kabaly';
+    const port = urlMysql?.port || (process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 3306);
 
     let connectedPool: mysql.Pool | null = null;
     let lastErrMsg = '';
