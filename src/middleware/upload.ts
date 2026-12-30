@@ -3,7 +3,15 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 
-const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
+function resolvePersistentDir(folderName: string): string {
+  const hostingerConfig = path.resolve(process.cwd(), '../../../config');
+  if (fs.existsSync(hostingerConfig)) {
+    return path.join(hostingerConfig, folderName);
+  }
+  return path.join(process.cwd(), folderName);
+}
+
+export const UPLOADS_DIR = resolvePersistentDir('uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }

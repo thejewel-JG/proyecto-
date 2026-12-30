@@ -81,6 +81,8 @@ import {
   deleteStory,
   recordStoryView,
   getStoryViewers,
+  toggleStoryLike,
+  getUserArchivedStories,
   getPublicReviews,
   getUserConsultations,
   getUserLedger,
@@ -112,7 +114,7 @@ import {
   applyForTarotistaKyc,
   searchSocialNetwork,
 } from './src/db/repo';
-import { uploadMediaMiddleware, uploadPrivateChatMiddleware, PRIVATE_CHAT_DIR } from './src/middleware/upload';
+import { uploadMediaMiddleware, uploadPrivateChatMiddleware, PRIVATE_CHAT_DIR, UPLOADS_DIR } from './src/middleware/upload';
 import { initialCoinPackages, initialGifts } from './src/data/initialData';
 import {
   getActiveCoinPackages,
@@ -234,12 +236,15 @@ export async function createServerApp() {
   app.use(cookieParser());
   app.use(attachUserMiddleware);
 
-  // Servir archivos multimedia subidos
-  const uploadsDir = path.join(process.cwd(), 'uploads');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
+  // Servir archivos multimedia subidos (persistente en Hostinger + fallback local)
+  const localUploadsDir = path.join(process.cwd(), 'uploads');
+  if (!fs.existsSync(localUploadsDir)) {
+    fs.mkdirSync(localUploadsDir, { recursive: true });
   }
-  app.use('/uploads', express.static(uploadsDir));
+  app.use('/uploads', express.static(UPLOADS_DIR));
+  if (localUploadsDir !== UPLOADS_DIR) {
+    app.use('/uploads', express.static(localUploadsDir));
+  }
 
   // Health check
   app.get('/api/health', (req, res) => {
@@ -1297,9 +1302,35 @@ export async function createServerApp() {
         caption: caption || '',
       });
 
+      realtimeHub.broadcast('story_created', { story });
       res.status(201).json({ success: true, story });
     } catch (err: any) {
       res.status(500).json({ error: 'Error al publicar story.' });
+    }
+  });
+
+  app.get('/api/stories/me/archive', requireAuth, async (req, res) => {
+    try {
+      const stories = await getUserArchivedStories(req.user!.id);
+      res.json({ success: true, stories });
+    } catch {
+      res.status(500).json({ error: 'Error al consultar historias archivadas.' });
+    }
+  });
+
+  app.post('/api/stories/:id/like', requireAuth, async (req, res) => {
+    try {
+      const result = await toggleStoryLike(req.params.id, req.user!.id);
+      realtimeHub.broadcast('story_liked', {
+        storyId: req.params.id,
+        userId: req.user!.id,
+        liked: result.liked,
+        likesCount: result.likesCount,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || 'Error al actualizar like en la historia.' });
     }
   });
 
@@ -1322,6 +1353,7 @@ export async function createServerApp() {
         req.user!.id,
         req.user!.role === 'admin'
       );
+      realtimeHub.broadcast('story_deleted', { storyId: req.params.id });
       res.json(result);
     } catch (err: any) {
       const status = err.status || 500;
@@ -3138,10 +3170,20 @@ export async function startServer() {
     if (fs.existsSync(distPath)) {
       app.use(
         express.static(distPath, {
-          maxAge: '7d',
+          index: false,
+          maxAge: '1h',
           setHeaders: (res, filePath) => {
-            if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            const normalized = filePath.replace(/\\/g, '/');
+            if (normalized.includes('/assets/')) {
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else if (
+              normalized.endsWith('.html') ||
+              normalized.endsWith('/sw.js') ||
+              normalized.endsWith('/manifest.json')
+            ) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+              res.setHeader('Pragma', 'no-cache');
+              res.setHeader('Expires', '0');
             }
           },
         })
@@ -3159,7 +3201,10 @@ export async function startServer() {
           ? process.env.APP_URL.replace(/\/$/, '')
           : `${(req.headers['x-forwarded-proto'] as string) || req.protocol || 'https'}://${(req.headers['x-forwarded-host'] as string) || req.get('host') || 'kabaly.com'}`;
         setAgentLinkHeaders(res, origin);
-        res.sendFile(indexHtmlPath);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.sendFile(indexHtmlPath, { cacheControl: false });
       } else {
         res.status(503).send(`
           <!DOCTYPE html>

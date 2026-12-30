@@ -1587,6 +1587,24 @@ export async function runMigrations(db: IDatabase): Promise<void> {
     );
     console.log('[Database] Migración 014_user_gender_and_mascots completada.');
   }
+
+  // Migración 015: Likes independientes en Historias (Stories)
+  if (!appliedSet.has('015_story_likes')) {
+    console.log('[Database] Aplicando migración: 015_story_likes...');
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS story_likes (
+        story_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (story_id, user_id)
+      )
+    `);
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ['015_story_likes', new Date().toISOString()]
+    );
+    console.log('[Database] Migración 015_story_likes completada.');
+  }
 }
 
 

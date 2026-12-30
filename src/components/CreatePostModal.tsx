@@ -89,7 +89,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     () => `idemp_${Date.now()}_${Math.random().toString(36).slice(2)}`
   );
 
-  const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'saving' | 'error'>('idle');
+  const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'saving' | 'done' | 'error'>('idle');
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [publishSuccessToast, setPublishSuccessToast] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
 
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
@@ -360,6 +362,43 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
     setErrorMessage('');
     setUploadStatus('uploading');
+    setUploadProgress(0);
+    setPublishSuccessToast(null);
+
+    const uploadSingleFile = (
+      file: File,
+      authToken: string | null,
+      onChunkProgress: (pct: number) => void
+    ): Promise<any> =>
+      new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload');
+        if (authToken) {
+          xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+        }
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onChunkProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}');
+            if (xhr.status >= 200 && xhr.status < 300) {
+              onChunkProgress(100);
+              resolve(parsed);
+            } else {
+              reject(new Error(parsed.error || 'Fallo al subir el archivo multimedia.'));
+            }
+          } catch {
+            reject(new Error('Respuesta inválida del servidor al subir el archivo.'));
+          }
+        };
+        xhr.onerror = () => reject(new Error('Error de red al subir el archivo multimedia.'));
+        const formData = new FormData();
+        formData.append('file', file);
+        xhr.send(formData);
+      });
 
     try {
       const token = await getSecureToken();
@@ -367,24 +406,19 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       let detectedType: 'image' | 'video' = mediaType;
       let firstThumb = '';
 
-      for (const file of selectedFiles) {
-        const formData = new FormData();
-        formData.append('file', file);
-
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData,
+      const totalFiles = selectedFiles.length;
+      for (let i = 0; i < totalFiles; i++) {
+        const file = selectedFiles[i];
+        const uploadData = await uploadSingleFile(file, token, (pct) => {
+          const overall = Math.round(((i + pct / 100) / totalFiles) * 100);
+          setUploadProgress(overall);
         });
-        const uploadData = await uploadRes.json();
-        if (!uploadRes.ok) {
-          throw new Error(uploadData.error || 'Fallo al subir el archivo multimedia.');
-        }
         uploadedUrls.push(uploadData.url);
         detectedType = uploadData.mediaType || detectedType;
         if (!firstThumb) firstThumb = uploadData.thumbnailUrl || uploadData.url;
       }
 
+      setUploadProgress(100);
       setUploadStatus('saving');
 
       const extraCaptionParts: string[] = [];
@@ -411,12 +445,18 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         if (!storyRes.ok) {
           throw new Error(storyData.error || 'Error al publicar la historia.');
         }
-        handleDiscardCapture();
-        setTitle('');
-        setDescription('');
-        setUploadStatus('idle');
+        setUploadStatus('done');
+        setPublishSuccessToast('¡Historia publicada con éxito ✦!');
         onStoryCreated?.();
-        onClose();
+        setTimeout(() => {
+          handleDiscardCapture();
+          setTitle('');
+          setDescription('');
+          setUploadStatus('idle');
+          setUploadProgress(0);
+          setPublishSuccessToast(null);
+          onClose();
+        }, 950);
         return;
       }
 
@@ -1065,15 +1105,43 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               </>
             )}
 
+            {(uploadStatus === 'uploading' || uploadStatus === 'saving') && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#F7E7C1]">
+                  <span>
+                    {uploadStatus === 'uploading'
+                      ? 'Subiendo archivo multimedia...'
+                      : 'Publicando en tu altar...'}
+                  </span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#E9DFF5] via-[#79529D] to-[#D4B46A] transition-all duration-150"
+                    style={{ width: `${Math.max(6, uploadProgress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {publishSuccessToast && (
+              <div className="p-2.5 rounded-xl bg-emerald-950/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold text-center flex items-center justify-center gap-2">
+                <span className="material-symbols-outlined text-base text-emerald-300">check_circle</span>
+                <span>{publishSuccessToast}</span>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={uploadStatus === 'uploading' || uploadStatus === 'saving'}
+              disabled={uploadStatus === 'uploading' || uploadStatus === 'saving' || uploadStatus === 'done'}
               className="gold-gradient-btn w-full py-3 rounded-full text-xs font-extrabold uppercase tracking-wider disabled:opacity-50"
             >
               {uploadStatus === 'uploading'
-                ? 'Subiendo...'
+                ? `Subiendo ${uploadProgress}%...`
                 : uploadStatus === 'saving'
                 ? 'Publicando...'
+                : uploadStatus === 'done'
+                ? '¡Publicado ✦!'
                 : studioMode === 'historia'
                 ? 'Publicar Historia ✦'
                 : 'Publicar Ahora ✦'}

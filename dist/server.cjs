@@ -1231,6 +1231,22 @@ async function runMigrations(db) {
     );
     console.log("[Database] Migraci\xF3n 014_user_gender_and_mascots completada.");
   }
+  if (!appliedSet.has("015_story_likes")) {
+    console.log("[Database] Aplicando migraci\xF3n: 015_story_likes...");
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS story_likes (
+        story_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (story_id, user_id)
+      )
+    `);
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ["015_story_likes", (/* @__PURE__ */ new Date()).toISOString()]
+    );
+    console.log("[Database] Migraci\xF3n 015_story_likes completada.");
+  }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError, activeDbClient, mysqlFallbackReason;
 var init_database = __esm({
@@ -4408,19 +4424,37 @@ async function getActiveStories(currentUserId) {
   const db = await getDb();
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const rows = await db.query(`
-    SELECT s.*, (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count
+    SELECT
+      s.*,
+      (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count,
+      (SELECT COUNT(*) FROM story_likes sl WHERE sl.story_id = s.id) as likes_count
     FROM stories s
     WHERE s.expires_at > ? AND s.is_deleted = 0
     ORDER BY s.created_at ASC
   `, [now]);
   let viewedSet = /* @__PURE__ */ new Set();
+  let likedSet = /* @__PURE__ */ new Set();
+  let followingSet = /* @__PURE__ */ new Set();
   if (currentUserId && rows.length > 0) {
     const storyIds = rows.map((r) => r.id);
     const placeholders = storyIds.map(() => "?").join(",");
-    const vRows = await db.query(`
-      SELECT story_id FROM story_views WHERE user_id = ? AND story_id IN (${placeholders})
-    `, [currentUserId, ...storyIds]);
-    viewedSet = new Set(vRows.map((r) => r.story_id));
+    const [vRows, lRows, fRows] = await Promise.all([
+      db.query(
+        `SELECT story_id FROM story_views WHERE user_id = ? AND story_id IN (${placeholders})`,
+        [currentUserId, ...storyIds]
+      ),
+      db.query(
+        `SELECT story_id FROM story_likes WHERE user_id = ? AND story_id IN (${placeholders})`,
+        [currentUserId, ...storyIds]
+      ).catch(() => []),
+      db.query(
+        `SELECT following_id FROM follows WHERE follower_id = ?`,
+        [currentUserId]
+      ).catch(() => [])
+    ]);
+    viewedSet = new Set(vRows.map((v) => v.story_id));
+    likedSet = new Set(lRows.map((l) => l.story_id));
+    followingSet = new Set(fRows.map((f) => f.following_id));
   }
   const groupsMap = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -4428,7 +4462,7 @@ async function getActiveStories(currentUserId) {
       groupsMap.set(r.user_id, {
         userId: r.user_id,
         userName: r.user_name,
-        userAvatar: r.user_avatar || "",
+        userAvatar: r.user_avatar || "/avatars/kabaly-spirit.jpg",
         hasUnseen: false,
         stories: []
       });
@@ -4442,21 +4476,84 @@ async function getActiveStories(currentUserId) {
       id: r.id,
       userId: r.user_id,
       userName: r.user_name,
-      userAvatar: r.user_avatar || "",
+      userAvatar: r.user_avatar || "/avatars/kabaly-spirit.jpg",
       mediaUrl: r.media_url,
       mediaType: r.media_type,
       caption: r.caption || void 0,
       createdAt: r.created_at,
       expiresAt: r.expires_at,
-      viewsCount: r.views_count || 0,
-      hasViewed
+      viewsCount: Number(r.views_count || 0),
+      likesCount: Number(r.likes_count || 0),
+      hasViewed,
+      hasLiked: likedSet.has(r.id)
     });
   }
   const groups = Array.from(groupsMap.values());
   if (currentUserId) {
-    groups.sort((a, b) => a.userId === currentUserId ? -1 : b.userId === currentUserId ? 1 : 0);
+    groups.sort((a, b) => {
+      if (a.userId === currentUserId) return -1;
+      if (b.userId === currentUserId) return 1;
+      const aFollow = followingSet.has(a.userId) ? 1 : 0;
+      const bFollow = followingSet.has(b.userId) ? 1 : 0;
+      if (aFollow !== bFollow) return bFollow - aFollow;
+      if (a.hasUnseen !== b.hasUnseen) return a.hasUnseen ? -1 : 1;
+      return 0;
+    });
   }
   return groups;
+}
+async function toggleStoryLike(storyId, userId) {
+  const db = await getDb();
+  const story = await db.get("SELECT id, is_deleted FROM stories WHERE id = ?", [storyId]);
+  if (!story || story.is_deleted) {
+    throw { status: 404, message: "Historia no encontrada." };
+  }
+  const existing = await db.get(
+    "SELECT 1 as ok FROM story_likes WHERE story_id = ? AND user_id = ?",
+    [storyId, userId]
+  );
+  let liked = false;
+  if (existing) {
+    await db.run("DELETE FROM story_likes WHERE story_id = ? AND user_id = ?", [storyId, userId]);
+    liked = false;
+  } else {
+    await db.run(
+      "INSERT INTO story_likes (story_id, user_id, created_at) VALUES (?, ?, ?)",
+      [storyId, userId, (/* @__PURE__ */ new Date()).toISOString()]
+    );
+    liked = true;
+  }
+  const countRow = await db.get("SELECT COUNT(*) as total FROM story_likes WHERE story_id = ?", [storyId]);
+  return { success: true, liked, likesCount: Number(countRow?.total || 0) };
+}
+async function getUserArchivedStories(userId) {
+  const db = await getDb();
+  const rows = await db.query(
+    `SELECT
+       s.*,
+       (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count,
+       (SELECT COUNT(*) FROM story_likes sl WHERE sl.story_id = s.id) as likes_count
+     FROM stories s
+     WHERE s.user_id = ? AND s.is_deleted = 0
+     ORDER BY s.created_at DESC
+     LIMIT 60`,
+    [userId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    userName: r.user_name,
+    userAvatar: r.user_avatar || "/avatars/kabaly-spirit.jpg",
+    mediaUrl: r.media_url,
+    mediaType: r.media_type,
+    caption: r.caption || void 0,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    viewsCount: Number(r.views_count || 0),
+    likesCount: Number(r.likes_count || 0),
+    hasViewed: true,
+    hasLiked: false
+  }));
 }
 async function getStoryById(storyId, currentUserId) {
   const db = await getDb();
@@ -5353,7 +5450,14 @@ var import_multer = __toESM(require("multer"), 1);
 var import_path2 = __toESM(require("path"), 1);
 var import_fs2 = __toESM(require("fs"), 1);
 var import_crypto5 = __toESM(require("crypto"), 1);
-var UPLOADS_DIR = import_path2.default.join(process.cwd(), "uploads");
+function resolvePersistentDir(folderName) {
+  const hostingerConfig = import_path2.default.resolve(process.cwd(), "../../../config");
+  if (import_fs2.default.existsSync(hostingerConfig)) {
+    return import_path2.default.join(hostingerConfig, folderName);
+  }
+  return import_path2.default.join(process.cwd(), folderName);
+}
+var UPLOADS_DIR = resolvePersistentDir("uploads");
 if (!import_fs2.default.existsSync(UPLOADS_DIR)) {
   import_fs2.default.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
@@ -7623,11 +7727,14 @@ async function createServerApp() {
   app.use(import_express.default.urlencoded({ extended: true }));
   app.use((0, import_cookie_parser.default)());
   app.use(attachUserMiddleware);
-  const uploadsDir = import_path4.default.join(process.cwd(), "uploads");
-  if (!import_fs5.default.existsSync(uploadsDir)) {
-    import_fs5.default.mkdirSync(uploadsDir, { recursive: true });
+  const localUploadsDir = import_path4.default.join(process.cwd(), "uploads");
+  if (!import_fs5.default.existsSync(localUploadsDir)) {
+    import_fs5.default.mkdirSync(localUploadsDir, { recursive: true });
   }
-  app.use("/uploads", import_express.default.static(uploadsDir));
+  app.use("/uploads", import_express.default.static(UPLOADS_DIR));
+  if (localUploadsDir !== UPLOADS_DIR) {
+    app.use("/uploads", import_express.default.static(localUploadsDir));
+  }
   app.get("/api/health", (req2, res) => {
     const dbErr = getDbError();
     const dbStatus = getDbStatus();
@@ -8534,9 +8641,33 @@ async function createServerApp() {
         mediaType: mediaType === "video" ? "video" : "image",
         caption: caption || ""
       });
+      realtimeHub.broadcast("story_created", { story });
       res.status(201).json({ success: true, story });
     } catch (err) {
       res.status(500).json({ error: "Error al publicar story." });
+    }
+  });
+  app.get("/api/stories/me/archive", requireAuth, async (req2, res) => {
+    try {
+      const stories = await getUserArchivedStories(req2.user.id);
+      res.json({ success: true, stories });
+    } catch {
+      res.status(500).json({ error: "Error al consultar historias archivadas." });
+    }
+  });
+  app.post("/api/stories/:id/like", requireAuth, async (req2, res) => {
+    try {
+      const result = await toggleStoryLike(req2.params.id, req2.user.id);
+      realtimeHub.broadcast("story_liked", {
+        storyId: req2.params.id,
+        userId: req2.user.id,
+        liked: result.liked,
+        likesCount: result.likesCount
+      });
+      res.json(result);
+    } catch (err) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || "Error al actualizar like en la historia." });
     }
   });
   app.get("/api/stories/:id", async (req2, res) => {
@@ -8557,6 +8688,7 @@ async function createServerApp() {
         req2.user.id,
         req2.user.role === "admin"
       );
+      realtimeHub.broadcast("story_deleted", { storyId: req2.params.id });
       res.json(result);
     } catch (err) {
       const status = err.status || 500;
@@ -10082,10 +10214,16 @@ async function startServer() {
     if (import_fs5.default.existsSync(distPath)) {
       app.use(
         import_express.default.static(distPath, {
-          maxAge: "7d",
+          index: false,
+          maxAge: "1h",
           setHeaders: (res, filePath) => {
-            if (filePath.includes(`${import_path4.default.sep}assets${import_path4.default.sep}`)) {
+            const normalized = filePath.replace(/\\/g, "/");
+            if (normalized.includes("/assets/")) {
               res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            } else if (normalized.endsWith(".html") || normalized.endsWith("/sw.js") || normalized.endsWith("/manifest.json")) {
+              res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+              res.setHeader("Pragma", "no-cache");
+              res.setHeader("Expires", "0");
             }
           }
         })
@@ -10101,7 +10239,10 @@ async function startServer() {
       if (import_fs5.default.existsSync(indexHtmlPath)) {
         const origin = process.env.APP_URL && !process.env.APP_URL.includes("localhost") ? process.env.APP_URL.replace(/\/$/, "") : `${req2.headers["x-forwarded-proto"] || req2.protocol || "https"}://${req2.headers["x-forwarded-host"] || req2.get("host") || "kabaly.com"}`;
         setAgentLinkHeaders(res, origin);
-        res.sendFile(indexHtmlPath);
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
+        res.sendFile(indexHtmlPath, { cacheControl: false });
       } else {
         res.status(503).send(`
           <!DOCTYPE html>

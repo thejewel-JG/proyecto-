@@ -226,6 +226,8 @@ export interface Story {
   expiresAt: string;
   hasViewed?: boolean;
   viewsCount?: number;
+  likesCount?: number;
+  hasLiked?: boolean;
 }
 
 export interface StoryGroup {

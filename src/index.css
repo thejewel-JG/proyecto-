@@ -57,7 +57,16 @@
   }
 
   .story-ring {
-    background: linear-gradient(45deg, #D4AF37 0%, #F7E7C1 50%, #7E22CE 100%);
+    background: conic-gradient(from 0deg, #E9DFF5, #79529D, #D4B46A, #F5DFE8, #79529D, #E9DFF5);
+  }
+
+  .story-ring-unseen {
+    background: conic-gradient(from 0deg, #E9DFF5, #79529D, #D4B46A, #F5DFE8, #79529D, #E9DFF5);
+    animation: kabalyLiveSpin 6s linear infinite;
+  }
+
+  .story-ring-seen {
+    background: rgba(121, 82, 157, 0.28);
   }
 
   .video-overlay-gradient {
@@ -404,7 +413,30 @@ html.theme-day .live-immersive-hud input::placeholder {
   will-change: transform, opacity;
 }
 
+/* Visor de Historias a pantalla completa: siempre fondo negro y texto claro legible en Día y Noche */
+html.theme-day .story-viewer-root {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-text {
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-muted {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+html.theme-day .story-viewer-root input {
+  background-color: rgba(15, 10, 26, 0.75) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+html.theme-day .story-viewer-root input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .story-ring-unseen {
+    animation: none !important;
+  }
   .kabaly-live-ring,
   .kabaly-live-glow {
     animation: none !important;
@@ -433,7 +465,30 @@ html.theme-day .live-immersive-hud input::placeholder {
   pointer-events: none;
 }
 
+/* Visor de Historias a pantalla completa: siempre fondo negro y texto claro legible en Día y Noche */
+html.theme-day .story-viewer-root {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-text {
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-muted {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+html.theme-day .story-viewer-root input {
+  background-color: rgba(15, 10, 26, 0.75) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+html.theme-day .story-viewer-root input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .story-ring-unseen {
+    animation: none !important;
+  }
   .kabaly-aura-particle {
     animation-duration: 0.4s !important;
   }
@@ -604,7 +659,30 @@ html.theme-day .auth-awakening-root .auth-input-field:focus {
   animation: authMagicEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Visor de Historias a pantalla completa: siempre fondo negro y texto claro legible en Día y Noche */
+html.theme-day .story-viewer-root {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-text {
+  color: #FFFFFF !important;
+}
+html.theme-day .story-viewer-root .story-hud-muted {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+html.theme-day .story-viewer-root input {
+  background-color: rgba(15, 10, 26, 0.75) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+html.theme-day .story-viewer-root input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .story-ring-unseen {
+    animation: none !important;
+  }
   .auth-aurora,
   .auth-star,
   .auth-gold-dust,

@@ -119,6 +119,27 @@ export const FeedView: React.FC<FeedViewProps> = ({
     fetchPosts();
   }, [fetchStories, fetchPosts]);
 
+  // Sincronización en tiempo real de historias (sin recargar la aplicación)
+  useEffect(() => {
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/realtime/stream');
+      const handleStoryEvent = () => {
+        fetchStories();
+      };
+      es.addEventListener('story_created', handleStoryEvent);
+      es.addEventListener('story_deleted', handleStoryEvent);
+      es.addEventListener('story_liked', handleStoryEvent);
+    } catch {
+      // Fallback silencioso si el navegador bloquea SSE
+    }
+    return () => {
+      try {
+        es?.close();
+      } catch {}
+    };
+  }, [fetchStories]);
+
   const toggleFavorite = (tarId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setFavoritesMap(prev => ({ ...prev, [tarId]: !prev[tarId] }));
@@ -1139,14 +1160,22 @@ export const FeedView: React.FC<FeedViewProps> = ({
       {/* Story Viewer Modal */}
       {selectedStoryGroup && (
         <StoryViewerModal
+          isOpen={Boolean(selectedStoryGroup)}
           storyGroup={selectedStoryGroup}
+          allGroups={storyGroups}
           currentUser={currentUser}
           onClose={() => setSelectedStoryGroup(null)}
-          onViewProfile={(userId) => {
+          onSelectGroup={(group) => setSelectedStoryGroup(group)}
+          onStoryDeleted={() => {
+            fetchStories();
+          }}
+          onStoryViewed={() => {
+            fetchStories();
+          }}
+          onOpenUserProfile={(userId) => {
             setSelectedStoryGroup(null);
             onViewTarotistaProfile(userId);
           }}
-          onOpenAuthModal={onOpenAuthModal}
         />
       )}
 

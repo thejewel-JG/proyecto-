@@ -1101,20 +1101,39 @@ export async function getActiveStories(currentUserId?: string): Promise<StoryGro
   const db = await getDb();
   const now = new Date().toISOString();
   const rows = await db.query<any>(`
-    SELECT s.*, (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count
+    SELECT
+      s.*,
+      (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count,
+      (SELECT COUNT(*) FROM story_likes sl WHERE sl.story_id = s.id) as likes_count
     FROM stories s
     WHERE s.expires_at > ? AND s.is_deleted = 0
     ORDER BY s.created_at ASC
   `, [now]);
 
   let viewedSet = new Set<string>();
+  let likedSet = new Set<string>();
+  let followingSet = new Set<string>();
+
   if (currentUserId && rows.length > 0) {
     const storyIds = rows.map((r: any) => r.id);
     const placeholders = storyIds.map(() => '?').join(',');
-    const vRows = await db.query<any>(`
-      SELECT story_id FROM story_views WHERE user_id = ? AND story_id IN (${placeholders})
-    `, [currentUserId, ...storyIds]);
-    viewedSet = new Set(vRows.map((r: any) => r.story_id));
+    const [vRows, lRows, fRows] = await Promise.all([
+      db.query<any>(
+        `SELECT story_id FROM story_views WHERE user_id = ? AND story_id IN (${placeholders})`,
+        [currentUserId, ...storyIds]
+      ),
+      db.query<any>(
+        `SELECT story_id FROM story_likes WHERE user_id = ? AND story_id IN (${placeholders})`,
+        [currentUserId, ...storyIds]
+      ).catch(() => []),
+      db.query<any>(
+        `SELECT following_id FROM follows WHERE follower_id = ?`,
+        [currentUserId]
+      ).catch(() => []),
+    ]);
+    viewedSet = new Set(vRows.map((v: any) => v.story_id));
+    likedSet = new Set(lRows.map((l: any) => l.story_id));
+    followingSet = new Set(fRows.map((f: any) => f.following_id));
   }
 
   const groupsMap = new Map<string, StoryGroup>();
@@ -1123,7 +1142,7 @@ export async function getActiveStories(currentUserId?: string): Promise<StoryGro
       groupsMap.set(r.user_id, {
         userId: r.user_id,
         userName: r.user_name,
-        userAvatar: r.user_avatar || '',
+        userAvatar: r.user_avatar || '/avatars/kabaly-spirit.jpg',
         hasUnseen: false,
         stories: [],
       });
@@ -1137,23 +1156,91 @@ export async function getActiveStories(currentUserId?: string): Promise<StoryGro
       id: r.id,
       userId: r.user_id,
       userName: r.user_name,
-      userAvatar: r.user_avatar || '',
+      userAvatar: r.user_avatar || '/avatars/kabaly-spirit.jpg',
       mediaUrl: r.media_url,
       mediaType: r.media_type,
       caption: r.caption || undefined,
       createdAt: r.created_at,
       expiresAt: r.expires_at,
-      viewsCount: r.views_count || 0,
+      viewsCount: Number(r.views_count || 0),
+      likesCount: Number(r.likes_count || 0),
       hasViewed,
+      hasLiked: likedSet.has(r.id),
     });
   }
 
   const groups = Array.from(groupsMap.values());
   if (currentUserId) {
-    groups.sort((a, b) => (a.userId === currentUserId ? -1 : b.userId === currentUserId ? 1 : 0));
+    groups.sort((a, b) => {
+      if (a.userId === currentUserId) return -1;
+      if (b.userId === currentUserId) return 1;
+      const aFollow = followingSet.has(a.userId) ? 1 : 0;
+      const bFollow = followingSet.has(b.userId) ? 1 : 0;
+      if (aFollow !== bFollow) return bFollow - aFollow;
+      if (a.hasUnseen !== b.hasUnseen) return a.hasUnseen ? -1 : 1;
+      return 0;
+    });
   }
 
   return groups;
+}
+
+export async function toggleStoryLike(
+  storyId: string,
+  userId: string
+): Promise<{ success: boolean; liked: boolean; likesCount: number }> {
+  const db = await getDb();
+  const story = await db.get<any>('SELECT id, is_deleted FROM stories WHERE id = ?', [storyId]);
+  if (!story || story.is_deleted) {
+    throw { status: 404, message: 'Historia no encontrada.' };
+  }
+  const existing = await db.get<any>(
+    'SELECT 1 as ok FROM story_likes WHERE story_id = ? AND user_id = ?',
+    [storyId, userId]
+  );
+  let liked = false;
+  if (existing) {
+    await db.run('DELETE FROM story_likes WHERE story_id = ? AND user_id = ?', [storyId, userId]);
+    liked = false;
+  } else {
+    await db.run(
+      'INSERT INTO story_likes (story_id, user_id, created_at) VALUES (?, ?, ?)',
+      [storyId, userId, new Date().toISOString()]
+    );
+    liked = true;
+  }
+  const countRow = await db.get<any>('SELECT COUNT(*) as total FROM story_likes WHERE story_id = ?', [storyId]);
+  return { success: true, liked, likesCount: Number(countRow?.total || 0) };
+}
+
+export async function getUserArchivedStories(userId: string): Promise<Story[]> {
+  const db = await getDb();
+  const rows = await db.query<any>(
+    `SELECT
+       s.*,
+       (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) as views_count,
+       (SELECT COUNT(*) FROM story_likes sl WHERE sl.story_id = s.id) as likes_count
+     FROM stories s
+     WHERE s.user_id = ? AND s.is_deleted = 0
+     ORDER BY s.created_at DESC
+     LIMIT 60`,
+    [userId]
+  );
+  return rows.map((r: any) => ({
+    id: r.id,
+    userId: r.user_id,
+    userName: r.user_name,
+    userAvatar: r.user_avatar || '/avatars/kabaly-spirit.jpg',
+    mediaUrl: r.media_url,
+    mediaType: r.media_type,
+    caption: r.caption || undefined,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    viewsCount: Number(r.views_count || 0),
+    likesCount: Number(r.likes_count || 0),
+    hasViewed: true,
+    hasLiked: false,
+  }));
 }
 
 export async function getStoryById(storyId: string, currentUserId?: string): Promise<Story | null> {
