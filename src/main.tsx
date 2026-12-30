@@ -30,6 +30,54 @@ if (typeof window !== 'undefined' && window.fetch) {
   };
 }
 
+// Registrar herramientas WebMCP para agentes en navegador cuando la API navigator.modelContext esté disponible
+if (typeof navigator !== 'undefined' && (navigator as any).modelContext?.registerTool) {
+  try {
+    const mc = (navigator as any).modelContext;
+    mc.registerTool({
+      name: 'list_kabaly_live_streams',
+      description: 'Lista las retransmisiones en directo activas actualmente en KABALY.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => {
+        const res = await fetch('/api/streams');
+        return await res.json();
+      },
+    });
+    mc.registerTool({
+      name: 'search_kabaly_posts',
+      description: 'Consulta las publicaciones espirituales públicas del feed de KABALY.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', description: 'Categoría opcional (Tarot, Astrología, Runas, etc.)' },
+        },
+      },
+      execute: async (args: { category?: string }) => {
+        const qs = args?.category ? `?category=${encodeURIComponent(args.category)}` : '';
+        const res = await fetch(`/api/posts${qs}`);
+        return await res.json();
+      },
+    });
+    mc.registerTool({
+      name: 'get_kabaly_info',
+      description: 'Devuelve los enlaces institucionales, contacto oficial y recursos públicos de KABALY.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => ({
+        name: 'KABALY',
+        email: 'contacto@kabaly.com',
+        about: '/about',
+        contact: '/contact',
+        terms: '/terms',
+        privacy: '/privacy',
+        llms: '/llms.txt',
+        sitemap: '/sitemap.xml',
+      }),
+    });
+  } catch {
+    // Ignorar si el navegador aún no habilita modelContext completo
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

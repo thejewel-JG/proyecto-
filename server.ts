@@ -12,6 +12,7 @@ import { GoogleGenAI } from '@google/genai';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 
 import { initDatabase, getDb, getDbError, getDbStatus } from './src/db/database';
+import { registerAgentReadyRoutes, isKnownSpaPath, sendReal404, setAgentLinkHeaders } from './src/agentReady';
 import { getDefaultAvatarForGender, isLegacyOrEmptyAvatar } from './src/utils/defaultAvatars';
 import {
   registerUser,
@@ -264,6 +265,11 @@ export async function createServerApp() {
     }
     next();
   });
+
+  // ---------------------------------------------------------------------------
+  // 0. AGENT-READY DISCOVERY (sitemap.xml, robots.txt, llms.txt, MCP, Markdown)
+  // ---------------------------------------------------------------------------
+  registerAgentReadyRoutes(app);
 
   // ---------------------------------------------------------------------------
   // 1. AUTENTICACIÓN REAL, OAUTH GOOGLE/APPLE, VERIFICACIÓN Y SESIONES
@@ -3133,7 +3139,17 @@ export async function startServer() {
       app.use(express.static(distPath));
     }
     app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Endpoint no encontrado' });
+      }
+      if (!isKnownSpaPath(req.path)) {
+        return sendReal404(req, res);
+      }
       if (fs.existsSync(indexHtmlPath)) {
+        const origin = (process.env.APP_URL && !process.env.APP_URL.includes('localhost'))
+          ? process.env.APP_URL.replace(/\/$/, '')
+          : `${(req.headers['x-forwarded-proto'] as string) || req.protocol || 'https'}://${(req.headers['x-forwarded-host'] as string) || req.get('host') || 'kabaly.com'}`;
+        setAgentLinkHeaders(res, origin);
         res.sendFile(indexHtmlPath);
       } else {
         res.status(503).send(`
