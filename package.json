@@ -65,7 +65,7 @@
     "@types/fluent-ffmpeg": "^2.1.28",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
@@ -73,6 +73,8 @@
   },
   "overrides": {
     "tar": "^8.2.1",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "esbuild": "^0.28.1",
+    "glob": "^15.0.20"
   }
 }
