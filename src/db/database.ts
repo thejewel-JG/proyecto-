@@ -247,10 +247,12 @@ export async function initDatabase(customPath?: string): Promise<IDatabase> {
   const dbClient = process.env.DB_CLIENT || (isProd || hasMysqlConfig ? 'mysql' : 'sqlite');
   let sqlitePath = customPath || process.env.SQLITE_PATH || path.join(process.cwd(), 'kabaly.db');
   if (!customPath && !fs.existsSync(path.dirname(sqlitePath))) {
-    const hbuildsConfigDb = path.resolve(process.cwd(), '../../config/kabaly.db');
-    sqlitePath = fs.existsSync(path.dirname(hbuildsConfigDb))
-      ? hbuildsConfigDb
-      : path.join(process.cwd(), 'kabaly.db');
+    const candidates = [
+      path.resolve(process.cwd(), '../../../config/kabaly.db'),
+      path.resolve(process.cwd(), '../../config/kabaly.db'),
+    ];
+    const found = candidates.find((p) => fs.existsSync(path.dirname(p)));
+    sqlitePath = found || path.join(process.cwd(), 'kabaly.db');
   }
 
   if (dbClient === 'mysql' && !customPath) {

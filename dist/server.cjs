@@ -89,8 +89,12 @@ async function initDatabase(customPath) {
   const dbClient = process.env.DB_CLIENT || (isProd || hasMysqlConfig ? "mysql" : "sqlite");
   let sqlitePath = customPath || process.env.SQLITE_PATH || import_path.default.join(process.cwd(), "kabaly.db");
   if (!customPath && !import_fs.default.existsSync(import_path.default.dirname(sqlitePath))) {
-    const hbuildsConfigDb = import_path.default.resolve(process.cwd(), "../../config/kabaly.db");
-    sqlitePath = import_fs.default.existsSync(import_path.default.dirname(hbuildsConfigDb)) ? hbuildsConfigDb : import_path.default.join(process.cwd(), "kabaly.db");
+    const candidates = [
+      import_path.default.resolve(process.cwd(), "../../../config/kabaly.db"),
+      import_path.default.resolve(process.cwd(), "../../config/kabaly.db")
+    ];
+    const found = candidates.find((p) => import_fs.default.existsSync(import_path.default.dirname(p)));
+    sqlitePath = found || import_path.default.join(process.cwd(), "kabaly.db");
   }
   if (dbClient === "mysql" && !customPath) {
     const configuredHost = process.env.DB_HOST || "127.0.0.1";
