@@ -439,4 +439,186 @@ html.theme-day .live-immersive-hud input::placeholder {
   }
 }
 
+/* ==========================================================================
+   EL DESPERTAR DE LA MAGIA — VARIABLES Y ANIMACIONES GPU PARA AUTENTICACIÓN
+   ========================================================================== */
+.auth-awakening-day {
+  --auth-bg: #FAF7F2;
+  --auth-lavender: #E9DFF5;
+  --auth-blush: #F5DFE8;
+  --auth-champagne: #D4B46A;
+  --auth-amethyst: #79529D;
+  --auth-text: #30263C;
+  --auth-text-muted: #665C70;
+  --auth-card-bg: rgba(255, 255, 255, 0.84);
+  --auth-card-border: rgba(121, 82, 157, 0.18);
+  --auth-input-bg: #FFFFFF;
+  --auth-input-border: rgba(121, 82, 157, 0.24);
+  --auth-input-focus: #79529D;
+  --auth-pill-bg: rgba(233, 223, 245, 0.65);
+}
+
+.auth-awakening-night {
+  --auth-bg: #120B1F;
+  --auth-lavender: #2D1B46;
+  --auth-blush: #24193E;
+  --auth-champagne: #E2C57E;
+  --auth-amethyst: #8E64B8;
+  --auth-text: #FFFFFF;
+  --auth-text-muted: #D3C8E6;
+  --auth-card-bg: rgba(28, 17, 46, 0.82);
+  --auth-card-border: rgba(212, 180, 106, 0.26);
+  --auth-input-bg: rgba(20, 13, 35, 0.92);
+  --auth-input-border: rgba(212, 180, 106, 0.28);
+  --auth-input-focus: #D4B46A;
+  --auth-pill-bg: rgba(45, 27, 70, 0.75);
+}
+
+/* Proteger botones oficiales y textos dentro de la pantalla de Auth frente a overrides globales */
+html.theme-day .auth-awakening-root .auth-btn-amethyst {
+  background-color: #79529D !important;
+  color: #FFFFFF !important;
+  border-color: #79529D !important;
+}
+html.theme-day .auth-awakening-root .auth-btn-amethyst * {
+  color: #FFFFFF !important;
+}
+html.theme-day .auth-awakening-root .auth-btn-google {
+  background-color: #FFFFFF !important;
+  color: #30263C !important;
+  border-color: rgba(48, 38, 60, 0.16) !important;
+}
+html.theme-day .auth-awakening-root .auth-btn-apple {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+  border-color: #000000 !important;
+}
+html.theme-day .auth-awakening-root .auth-btn-apple * {
+  color: #FFFFFF !important;
+}
+html.theme-day .auth-awakening-root .auth-input-field {
+  background-color: var(--auth-input-bg) !important;
+  color: var(--auth-text) !important;
+  border-color: var(--auth-input-border) !important;
+}
+html.theme-day .auth-awakening-root .auth-input-field:focus {
+  border-color: var(--auth-input-focus) !important;
+  box-shadow: 0 0 0 3px rgba(121, 82, 157, 0.16) !important;
+}
+
+@keyframes authAuroraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.08);
+  }
+}
+
+@keyframes authStarTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes authGoldFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translate3d(0, -16px, 0);
+    opacity: 0.9;
+  }
+}
+
+@keyframes authMascotBreathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(1.2deg) scale(1.025);
+  }
+}
+
+@keyframes authLogoShimmer {
+  0%, 78% {
+    background-position: -150% 0;
+  }
+  100% {
+    background-position: 250% 0;
+  }
+}
+
+@keyframes authMagicEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.auth-aurora {
+  animation: authAuroraDrift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.auth-star {
+  animation: authStarTwinkle 4.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.auth-gold-dust {
+  animation: authGoldFloat 7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.auth-mascot-float {
+  animation: authMascotBreathe 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.auth-logo-shimmer {
+  background: linear-gradient(
+    110deg,
+    currentColor 35%,
+    #D4B46A 50%,
+    currentColor 65%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: authLogoShimmer 6.5s ease-in-out infinite;
+}
+
+.auth-card-enter {
+  animation: authMagicEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-aurora,
+  .auth-star,
+  .auth-gold-dust,
+  .auth-mascot-float,
+  .auth-logo-shimmer,
+  .auth-card-enter {
+    animation: none !important;
+  }
+  .auth-logo-shimmer {
+    background: none !important;
+    -webkit-background-clip: initial !important;
+    background-clip: initial !important;
+    color: var(--auth-text) !important;
+  }
+}
+
 

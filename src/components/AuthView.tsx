@@ -20,7 +20,27 @@ interface AuthViewProps {
 
 const ZODIAC_SIGNS = [
   'Aries', 'Tauro', 'Géminis', 'Cáncer', 'Leo', 'Virgo',
-  'Libra', 'Escorpio', 'Sagitario', 'Capricornio', 'Acuario', 'Piscis'
+  'Libra', 'Escorpio', 'Sagitario', 'Capricornio', 'Acuario', 'Piscis',
+];
+
+const STARS = [
+  { top: '9%', left: '12%', delay: '0s', size: 10 },
+  { top: '18%', left: '38%', delay: '1.1s', size: 8 },
+  { top: '14%', left: '78%', delay: '2.2s', size: 11 },
+  { top: '36%', left: '8%', delay: '0.6s', size: 7 },
+  { top: '42%', left: '88%', delay: '1.8s', size: 9 },
+  { top: '68%', left: '15%', delay: '2.6s', size: 10 },
+  { top: '76%', left: '82%', delay: '0.9s', size: 8 },
+  { top: '86%', left: '44%', delay: '1.5s', size: 9 },
+];
+
+const GOLD_PARTICLES = [
+  { top: '24%', left: '22%', delay: '0.4s', size: 6 },
+  { top: '52%', left: '10%', delay: '1.7s', size: 5 },
+  { top: '30%', left: '68%', delay: '2.4s', size: 7 },
+  { top: '64%', left: '46%', delay: '0.8s', size: 5 },
+  { top: '78%', left: '70%', delay: '2.1s', size: 6 },
+  { top: '20%', left: '54%', delay: '1.2s', size: 5 },
 ];
 
 export const AuthView: React.FC<AuthViewProps> = ({
@@ -46,6 +66,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isEnteringMagic, setIsEnteringMagic] = useState(false);
 
   // Saved accounts on this device (no passwords ever stored)
   const [knownAccounts, setKnownAccounts] = useState<SavedAccountSummary[]>(() => getKnownAccounts());
@@ -67,6 +88,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [forgotError, setForgotError] = useState('');
   const [isResetting, setIsResetting] = useState(false);
 
+  const isDay = themeMode === 'day';
+
+  const triggerMagicEntry = async (user: any, sessionToken?: string) => {
+    setIsEnteringMagic(true);
+    setTimeout(() => {
+      onAuthSuccess(user, sessionToken);
+    }, 620);
+  };
+
   useEffect(() => {
     fetch('/api/auth/providers')
       .then((r) => r.json())
@@ -78,7 +108,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       })
       .catch(() => {});
 
-    // Handle OAuth callbacks, errors, or password reset / email verify links in URL
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const authError = params.get('auth_error');
@@ -103,7 +132,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               await saveSecureToken(oauthSession);
               localStorage.setItem('kabaly_user', JSON.stringify(d.user));
               saveKnownAccount(d.user, oauthSession);
-              onAuthSuccess(d.user, oauthSession);
+              triggerMagicEntry(d.user, oauthSession);
             } else {
               setErrorMessage('No se pudo completar la sesión OAuth.');
             }
@@ -132,7 +161,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
           .then((r) => r.json())
           .then((d) => {
             if (d.success) {
-              setSuccessMessage('¡Correo electrónico verificado correctamente! Ya puedes iniciar sesión.');
+              setSuccessMessage('Tu correo electrónico ha sido verificado correctamente. Ya puedes iniciar sesión.');
+            } else if (d.error) {
+              setErrorMessage(d.error);
             }
           })
           .catch(() => {})
@@ -142,17 +173,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       }
     }
   }, []);
-
-  const resetForm = () => {
-    setPassword('');
-    setConfirmPassword('');
-    setName('');
-    setLastName('');
-    setRole('cliente');
-    setIsAgeVerified(false);
-    setAcceptedTerms(false);
-    setErrorMessage('');
-  };
 
   const completeAuth = async (user: any, sessionToken?: string) => {
     if (sessionToken) {
@@ -165,8 +185,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setKnownAccounts(getKnownAccounts());
       }
     }
-    onAuthSuccess(user, sessionToken);
-    resetForm();
+
+    try {
+      const nav: any = navigator;
+      if (nav.credentials && typeof (window as any).PasswordCredential !== 'undefined' && password) {
+        const cred = new (window as any).PasswordCredential({
+          id: user?.email || email.trim(),
+          password,
+          name: user?.name || name.trim(),
+          iconURL: user?.avatar,
+        });
+        await nav.credentials.store(cred);
+      }
+    } catch {
+      // Gestor de contraseñas no disponible en este contexto
+    }
+
+    await triggerMagicEntry(user, sessionToken);
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -182,6 +217,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         body: JSON.stringify({
           email: email.trim(),
           password,
+          rememberMe,
           platform: isNativeAppleApp() ? 'ios' : 'web',
         }),
       });
@@ -205,18 +241,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setErrorMessage('');
     setSuccessMessage('');
 
-    if (password !== confirmPassword) {
-      setErrorMessage('Las contraseñas no coinciden.');
-      return;
-    }
-
     if (password.length < 8) {
       setErrorMessage('La contraseña debe tener al menos 8 caracteres.');
       return;
     }
 
+    if (password !== confirmPassword) {
+      setErrorMessage('Las contraseñas no coinciden.');
+      return;
+    }
+
     if (!isAgeVerified) {
-      setErrorMessage('Debe confirmar que es mayor de 18 años para ingresar a KABALY.');
+      setErrorMessage('Debe confirmar que es mayor de 18 años para acceder a KABALY.');
       return;
     }
 
@@ -278,15 +314,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
-  // Inicio de sesión oficial OAuth con Google o Apple
   const handleOAuthRedirect = (provider: 'google' | 'apple') => {
     setErrorMessage('');
     const configured = provider === 'google' ? oauthStatus.googleConfigured : oauthStatus.appleConfigured;
     if (!configured) {
       setErrorMessage(
         provider === 'google'
-          ? 'Google OAuth aún no tiene las credenciales configuradas en el servidor (.env: GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET).'
-          : 'Sign in with Apple aún no tiene las credenciales configuradas en el servidor (.env: APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID y APPLE_PRIVATE_KEY).'
+          ? 'Google OAuth aún no tiene las credenciales configuradas en el servidor.'
+          : 'Sign in with Apple aún no tiene las credenciales configuradas en el servidor.'
       );
       return;
     }
@@ -294,7 +329,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     window.location.href = `/api/auth/${provider}?platform=${platform}`;
   };
 
-  // Cambio rápido entre cuentas recordadas en este dispositivo
   const handleSwitchToSavedAccount = async (acc: SavedAccountSummary) => {
     setErrorMessage('');
     if (acc.sessionToken) {
@@ -378,558 +412,817 @@ export const AuthView: React.FC<AuthViewProps> = ({
   };
 
   return (
-    <div className="relative min-h-screen -mt-16 -mb-16 -mx-2 sm:-mx-4 flex flex-col items-center justify-center px-4 py-12 overflow-hidden safe-area-pt safe-area-pb">
-      {/* Top Right Day / Night Mode Toggle */}
-      {onToggleTheme && (
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="fixed top-4 right-4 z-50 px-3.5 py-1.5 rounded-full bg-[#160B24]/90 border border-[#E5B54F]/40 text-[#E5B54F] text-xs font-bold flex items-center gap-1.5 shadow-xl hover:border-[#E5B54F] transition-all"
-          title={themeMode === 'day' ? 'Cambiar a Modo Noche' : 'Cambiar a Modo Día'}
-        >
-          <span className="material-symbols-outlined text-base">
-            {themeMode === 'day' ? 'dark_mode' : 'light_mode'}
-          </span>
-          <span>{themeMode === 'day' ? 'Modo Noche' : 'Modo Día'}</span>
-        </button>
-      )}
-
-      {/* Background celestial universe */}
-      <div className="absolute inset-0 z-0">
-        <img
-          src="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1920&q=80"
-          alt="Cosmos KABALY"
-          className="w-full h-full object-cover object-top opacity-35 scale-105"
+    <div
+      className={`auth-awakening-root ${
+        isDay ? 'auth-awakening-day' : 'auth-awakening-night'
+      } relative min-h-[100dvh] w-full overflow-x-hidden flex flex-col justify-center safe-area-pt safe-area-pb transition-colors duration-500`}
+      style={{ backgroundColor: 'var(--auth-bg)', color: 'var(--auth-text)' }}
+    >
+      {/* 1. FONDO ANIMADO INMERSIVO — EL DESPERTAR DE LA MAGIA */}
+      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
+        {/* Degradado base */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: isDay
+              ? 'radial-gradient(circle at 18% 18%, #E9DFF5 0%, rgba(245,223,232,0.55) 38%, #FAF7F2 78%)'
+              : 'radial-gradient(circle at 20% 20%, #2D1B46 0%, #16102B 45%, #0D1024 100%)',
+          }}
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#090412]/80 via-[#0E061B]/90 to-[#0B0911]" />
-        <div className="absolute top-0 right-0 w-96 h-96 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-10 left-0 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-      </div>
 
-      <div className="relative z-10 w-full max-w-md flex flex-col items-center">
-        {/* Golden Emblem */}
-        <div className="mb-2 relative group">
-          <div className="w-14 h-14 flex items-center justify-center">
-            <svg
-              className="w-12 h-12 text-[#E5B54F] drop-shadow-[0_0_20px_rgba(229,181,79,0.8)] transition-transform duration-500 group-hover:rotate-45"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M12 0L14.5 8.5L23 11L14.5 13.5L12 22L9.5 13.5L1 11L9.5 8.5L12 0Z" />
-              <circle cx="12" cy="11" r="2.2" fill="#FFF8E7" />
+        {/* Auroras orgánicas en movimiento lento */}
+        <div
+          className="auth-aurora absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-3xl opacity-75"
+          style={{
+            background: isDay
+              ? 'radial-gradient(circle, rgba(233,223,245,0.95) 0%, rgba(245,223,232,0.55) 55%, transparent 75%)'
+              : 'radial-gradient(circle, rgba(121,82,157,0.45) 0%, rgba(72,49,138,0.2) 55%, transparent 75%)',
+          }}
+        />
+        <div
+          className="auth-aurora absolute top-1/3 -right-28 w-[460px] h-[460px] rounded-full blur-3xl opacity-70"
+          style={{
+            animationDelay: '-6s',
+            background: isDay
+              ? 'radial-gradient(circle, rgba(245,223,232,0.9) 0%, rgba(212,180,106,0.25) 55%, transparent 75%)'
+              : 'radial-gradient(circle, rgba(66,46,120,0.45) 0%, rgba(212,180,106,0.16) 55%, transparent 75%)',
+          }}
+        />
+        <div
+          className="auth-aurora absolute -bottom-28 left-1/4 w-[440px] h-[440px] rounded-full blur-3xl opacity-65"
+          style={{
+            animationDelay: '-11s',
+            background: isDay
+              ? 'radial-gradient(circle, rgba(212,180,106,0.28) 0%, rgba(233,223,245,0.5) 55%, transparent 75%)'
+              : 'radial-gradient(circle, rgba(121,82,157,0.32) 0%, rgba(20,30,68,0.35) 55%, transparent 75%)',
+          }}
+        />
+
+        {/* Luna creciente con halo luminoso */}
+        <div className="absolute top-8 left-8 sm:top-12 sm:left-14 opacity-85">
+          <div
+            className="w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center"
+            style={{
+              boxShadow: isDay
+                ? '0 0 42px rgba(212, 180, 106, 0.42), inset 0 0 18px rgba(255,255,255,0.6)'
+                : '0 0 48px rgba(226, 197, 126, 0.35)',
+              background: isDay ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.05)',
+            }}
+          >
+            <svg viewBox="0 0 48 48" className="w-9 h-9 sm:w-11 sm:h-11" fill="none">
+              <path
+                d="M31.5 34.2C23.1 34.2 16.3 27.4 16.3 19C16.3 14.3 18.4 10.1 21.8 7.3C14.1 8.4 8.2 15 8.2 23C8.2 31.8 15.3 39 24.2 39C29.4 39 34 36.5 36.9 32.6C35.2 33.6 33.4 34.2 31.5 34.2Z"
+                fill="var(--auth-champagne)"
+              />
             </svg>
           </div>
         </div>
 
-        {/* Brand Titles */}
-        <h1 className="font-cinzel text-3xl sm:text-4xl font-bold tracking-[0.26em] text-[#F7E7C1] text-gold-glow uppercase text-center">
-          KABALY
-        </h1>
-        <span className="text-[10px] sm:text-[11px] text-[#E5B54F] tracking-[0.38em] uppercase font-semibold mt-1 text-center">
-          TU DESTINO, TU MAGIA
-        </span>
+        {/* Estrellas delicadas */}
+        {STARS.map((s, idx) => (
+          <span
+            key={idx}
+            className="auth-star absolute select-none"
+            style={{
+              top: s.top,
+              left: s.left,
+              animationDelay: s.delay,
+              fontSize: `${s.size}px`,
+              color: 'var(--auth-champagne)',
+            }}
+          >
+            ✦
+          </span>
+        ))}
 
-        <p className="text-xs sm:text-sm text-[#D8CEF0]/85 text-center mt-3.5 mb-6 max-w-sm leading-relaxed px-2">
-          Accede a tu espacio sagrado sincronizado entre ordenador, iPhone y iPad con total seguridad.
-        </p>
+        {/* Partículas doradas flotantes */}
+        {GOLD_PARTICLES.map((p, idx) => (
+          <span
+            key={idx}
+            className="auth-gold-dust absolute rounded-full"
+            style={{
+              top: p.top,
+              left: p.left,
+              width: `${p.size}px`,
+              height: `${p.size}px`,
+              animationDelay: p.delay,
+              backgroundColor: 'var(--auth-champagne)',
+              boxShadow: '0 0 12px rgba(212, 180, 106, 0.7)',
+            }}
+          />
+        ))}
+      </div>
 
-        {/* Saved Accounts Switcher Pill */}
-        {knownAccounts.length > 0 && (
-          <div className="w-full mb-3">
-            <button
-              type="button"
-              onClick={() => setShowAccountSwitcher(!showAccountSwitcher)}
-              className="w-full px-4 py-2.5 rounded-2xl bg-[#160B24]/85 border border-[#E5B54F]/30 hover:border-[#E5B54F] flex items-center justify-between text-xs text-[#F7E7C1] transition-all"
-            >
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#E5B54F] text-base">switch_account</span>
-                <span>Cuentas recientes en este dispositivo ({knownAccounts.length})</span>
-              </div>
-              <span className="material-symbols-outlined text-base text-[#A09BAE]">
-                {showAccountSwitcher ? 'expand_less' : 'expand_more'}
+      {/* Selector Modo Día / Modo Noche */}
+      {onToggleTheme && (
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          className="fixed top-4 right-4 z-40 px-3.5 py-2 rounded-full backdrop-blur-md border text-xs font-bold flex items-center gap-1.5 shadow-sm hover:scale-105 active:scale-95 transition-all"
+          style={{
+            backgroundColor: 'var(--auth-card-bg)',
+            borderColor: 'var(--auth-card-border)',
+            color: 'var(--auth-text)',
+          }}
+          title={isDay ? 'Cambiar a Modo Noche' : 'Cambiar a Modo Día'}
+        >
+          <span className="material-symbols-outlined text-base" style={{ color: 'var(--auth-amethyst)' }}>
+            {isDay ? 'dark_mode' : 'light_mode'}
+          </span>
+          <span>{isDay ? 'Modo Noche' : 'Modo Día'}</span>
+        </button>
+      )}
+
+      {/* Transición mágica breve al iniciar sesión correctamente */}
+      {isEnteringMagic && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center backdrop-blur-xl transition-opacity duration-500"
+          style={{
+            background: isDay
+              ? 'radial-gradient(circle, rgba(250,247,242,0.96) 0%, rgba(233,223,245,0.95) 100%)'
+              : 'radial-gradient(circle, rgba(27,16,43,0.96) 0%, rgba(13,16,36,0.98) 100%)',
+          }}
+        >
+          <div className="relative flex flex-col items-center gap-3 auth-card-enter">
+            <img
+              src="/icon-192.png"
+              alt="KABALY"
+              className="w-20 h-20 rounded-3xl shadow-2xl border-2 border-[#D4B46A] animate-pulse"
+            />
+            <p className="font-cinzel text-lg font-bold tracking-[0.2em]" style={{ color: 'var(--auth-text)' }}>
+              DESPERTANDO TU MAGIA ✦
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* CONTENIDO PRINCIPAL RESPONSIVE (2 COLUMNAS EN ESCRITORIO · PANTALLA COMPLETA EN MÓVIL) */}
+      <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-10 lg:py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+        {/* COLUMNA VISUAL: LOGOTIPO ANIMADO + MASCOTAS 3D + IDENTIDAD */}
+        <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left space-y-5">
+          {/* Logotipo original con partículas y destello */}
+          <div className="relative inline-flex items-center gap-3.5">
+            <div className="relative">
+              <div
+                className="absolute -inset-2 rounded-3xl blur-xl opacity-55 pointer-events-none"
+                style={{ background: 'linear-gradient(135deg, #D4B46A, #79529D)' }}
+              />
+              <img
+                src="/icon-192.png"
+                alt="Logotipo oficial de KABALY"
+                className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#D4B46A]/80 shadow-xl"
+              />
+              <span className="auth-star absolute -top-2 -right-2 text-sm text-[#D4B46A]">✦</span>
+              <span
+                className="auth-star absolute -bottom-1.5 -left-2 text-xs text-[#D4B46A]"
+                style={{ animationDelay: '1.3s' }}
+              >
+                ✦
               </span>
-            </button>
+            </div>
 
-            {showAccountSwitcher && (
-              <div className="mt-2 p-2 rounded-2xl bg-[#140B22]/95 border border-[#E5B54F]/25 space-y-1.5 shadow-2xl">
-                {knownAccounts.map((acc) => (
+            <div className="text-left">
+              <h1
+                className="font-cinzel text-3xl sm:text-4xl lg:text-5xl font-black tracking-[0.22em] auth-logo-shimmer"
+                style={{ color: 'var(--auth-text)' }}
+              >
+                KABALY
+              </h1>
+              <p
+                className="text-xs sm:text-sm font-semibold uppercase tracking-[0.34em] mt-0.5"
+                style={{ color: 'var(--auth-amethyst)' }}
+              >
+                Tu destino, tu magia
+              </p>
+            </div>
+          </div>
+
+          <p
+            className="text-sm sm:text-base max-w-md leading-relaxed hidden sm:block"
+            style={{ color: 'var(--auth-text-muted)' }}
+          >
+            Un espacio cálido, luminoso y seguro para conectar en directo con guías espirituales, tarotistas y una comunidad mágica real.
+          </p>
+
+          {/* Mascotas 3D exclusivas de KABALY (Brujita y Brujito con animación ambiental) */}
+          <div className="flex items-center justify-center lg:justify-start gap-4 sm:gap-6 pt-1">
+            <div className="relative flex flex-col items-center">
+              <div className="auth-mascot-float relative">
+                <div
+                  className="absolute -inset-1.5 rounded-full blur-md opacity-45"
+                  style={{ background: 'linear-gradient(135deg, #D4B46A, #79529D)' }}
+                />
+                <img
+                  src="/avatars/kabaly-witch.jpg"
+                  alt="Brujita adorable de KABALY"
+                  width={88}
+                  height={88}
+                  className="relative w-16 h-16 sm:w-22 sm:h-22 rounded-full object-cover border-2 border-[#D4B46A] shadow-lg"
+                />
+                <span className="auth-star absolute -top-1 right-0 text-xs text-[#D4B46A]">✨</span>
+              </div>
+            </div>
+
+            <div className="relative flex flex-col items-center">
+              <div className="auth-mascot-float relative" style={{ animationDelay: '-2.6s' }}>
+                <div
+                  className="absolute -inset-1.5 rounded-full blur-md opacity-45"
+                  style={{ background: 'linear-gradient(135deg, #79529D, #D4B46A)' }}
+                />
+                <img
+                  src="/avatars/kabaly-wizard.jpg"
+                  alt="Pequeño brujo adorable de KABALY"
+                  width={88}
+                  height={88}
+                  className="relative w-16 h-16 sm:w-22 sm:h-22 rounded-full object-cover border-2 border-[#D4B46A] shadow-lg"
+                />
+                <span
+                  className="auth-star absolute -top-1 left-0 text-xs text-[#D4B46A]"
+                  style={{ animationDelay: '1.6s' }}
+                >
+                  ✦
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Pilares discretos en escritorio */}
+          <div className="hidden lg:grid grid-cols-3 gap-3 w-full max-w-md pt-2">
+            {[
+              { icon: 'live_tv', label: 'Directos en vivo' },
+              { icon: 'auto_awesome', label: 'Reacciones Aura' },
+              { icon: 'verified_user', label: 'Privacidad RGPD' },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-2xl px-3 py-2.5 border backdrop-blur-md flex flex-col items-center text-center gap-1"
+                style={{
+                  backgroundColor: 'var(--auth-card-bg)',
+                  borderColor: 'var(--auth-card-border)',
+                }}
+              >
+                <span className="material-symbols-outlined text-lg" style={{ color: 'var(--auth-amethyst)' }}>
+                  {item.icon}
+                </span>
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--auth-text)' }}>
+                  {item.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* COLUMNA FORMULARIO: TARJETA CRISTAL ESMERILADO */}
+        <div className="lg:col-span-6 w-full max-w-md mx-auto">
+          <div
+            className="auth-card-enter rounded-3xl p-6 sm:p-8 border backdrop-blur-2xl shadow-[0_20px_60px_rgba(48,38,60,0.12)]"
+            style={{
+              backgroundColor: 'var(--auth-card-bg)',
+              borderColor: 'var(--auth-card-border)',
+            }}
+          >
+            {/* Pestañas Iniciar Sesión / Crear Cuenta */}
+            <div
+              className="grid grid-cols-2 p-1 rounded-2xl mb-6"
+              style={{ backgroundColor: 'var(--auth-pill-bg)' }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('login');
+                  setErrorMessage('');
+                  setSuccessMessage('');
+                }}
+                className="py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all"
+                style={
+                  activeTab === 'login'
+                    ? {
+                        backgroundColor: 'var(--auth-amethyst)',
+                        color: '#FFFFFF',
+                        boxShadow: '0 4px 14px rgba(121,82,157,0.32)',
+                      }
+                    : { color: 'var(--auth-text-muted)' }
+                }
+              >
+                Iniciar sesión
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('register');
+                  setErrorMessage('');
+                  setSuccessMessage('');
+                }}
+                className="py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all"
+                style={
+                  activeTab === 'register'
+                    ? {
+                        backgroundColor: 'var(--auth-amethyst)',
+                        color: '#FFFFFF',
+                        boxShadow: '0 4px 14px rgba(121,82,157,0.32)',
+                      }
+                    : { color: 'var(--auth-text-muted)' }
+                }
+              >
+                Crear cuenta
+              </button>
+            </div>
+
+            {/* Cuentas guardadas en este dispositivo */}
+            {activeTab === 'login' && knownAccounts.length > 0 && (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  onClick={() => setShowAccountSwitcher((v) => !v)}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all"
+                  style={{
+                    backgroundColor: 'var(--auth-input-bg)',
+                    borderColor: 'var(--auth-input-border)',
+                    color: 'var(--auth-text)',
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-base" style={{ color: 'var(--auth-amethyst)' }}>
+                      switch_account
+                    </span>
+                    <span>Cuentas en este dispositivo ({knownAccounts.length})</span>
+                  </span>
+                  <span className="material-symbols-outlined text-base">
+                    {showAccountSwitcher ? 'expand_less' : 'expand_more'}
+                  </span>
+                </button>
+
+                {showAccountSwitcher && (
                   <div
-                    key={acc.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-xl hover:bg-white/5 transition-colors"
+                    className="mt-2 space-y-1.5 p-2 rounded-2xl border"
+                    style={{
+                      backgroundColor: 'var(--auth-input-bg)',
+                      borderColor: 'var(--auth-input-border)',
+                    }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchToSavedAccount(acc)}
-                      className="flex items-center gap-2.5 flex-1 text-left min-w-0"
-                    >
-                      <img
-                        src={acc.avatar}
-                        alt={acc.name}
-                        className="w-8 h-8 rounded-full object-cover border border-[#E5B54F]/50 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#F7E7C1] truncate">
-                          {acc.name} {acc.lastName || ''}
-                        </p>
-                        <p className="text-[10px] text-[#A09BAE] truncate">{acc.email}</p>
+                    {knownAccounts.map((acc) => (
+                      <div
+                        key={acc.id}
+                        className="flex items-center justify-between gap-2 p-2 rounded-xl hover:bg-black/5 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchToSavedAccount(acc)}
+                          className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                        >
+                          <img
+                            src={acc.avatar}
+                            alt={acc.name}
+                            className="w-8 h-8 rounded-full object-cover border border-[#D4B46A]"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold truncate" style={{ color: 'var(--auth-text)' }}>
+                              {acc.name}
+                            </p>
+                            <p className="text-[11px] truncate" style={{ color: 'var(--auth-text-muted)' }}>
+                              {acc.email}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            removeKnownAccount(acc.id);
+                            setKnownAccounts(getKnownAccounts());
+                          }}
+                          className="p-1.5 rounded-lg opacity-60 hover:opacity-100"
+                          style={{ color: 'var(--auth-text-muted)' }}
+                          title="Quitar de este dispositivo"
+                        >
+                          <span className="material-symbols-outlined text-sm">close</span>
+                        </button>
                       </div>
-                    </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mensajes de error / éxito */}
+            {errorMessage && (
+              <div className="mb-4 p-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-medium flex items-start gap-2">
+                <span className="material-symbols-outlined text-base shrink-0 text-rose-600">error</span>
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
+            {successMessage && (
+              <div className="mb-4 p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-medium flex items-start gap-2">
+                <span className="material-symbols-outlined text-base shrink-0 text-emerald-600">check_circle</span>
+                <span>{successMessage}</span>
+              </div>
+            )}
+
+            {/* FORMULARIO LOGIN */}
+            {activeTab === 'login' ? (
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold block" style={{ color: 'var(--auth-text)' }}>
+                    Correo electrónico o usuario
+                  </label>
+                  <div className="relative">
+                    <span
+                      className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-lg"
+                      style={{ color: 'var(--auth-text-muted)' }}
+                    >
+                      mail
+                    </span>
+                    <input
+                      type="text"
+                      name="username"
+                      autoComplete="username"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="tu@correo.com o @usuario"
+                      className="auth-input-field w-full rounded-xl pl-11 pr-4 py-3 text-sm border outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold" style={{ color: 'var(--auth-text)' }}>
+                      Contraseña
+                    </label>
                     <button
                       type="button"
                       onClick={() => {
-                        removeKnownAccount(acc.id);
-                        setKnownAccounts(getKnownAccounts());
+                        setForgotEmail(email.includes('@') ? email : '');
+                        setForgotStep('request');
+                        setForgotError('');
+                        setShowForgotModal(true);
                       }}
-                      className="p-1.5 text-[#A09BAE] hover:text-red-400"
-                      title="Quitar de este dispositivo"
+                      className="text-xs font-semibold hover:underline"
+                      style={{ color: 'var(--auth-amethyst)' }}
                     >
-                      <span className="material-symbols-outlined text-sm">close</span>
+                      ¿Olvidaste tu contraseña?
                     </button>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Glassmorphic Auth Card */}
-        <div className="mystic-card rounded-3xl p-6 sm:p-8 w-full border border-[#E5B54F]/30 shadow-[0_12px_45px_rgba(0,0,0,0.7)] backdrop-blur-2xl relative">
-          {/* Tabs */}
-          <div className="flex border-b border-white/10 mb-6 relative">
-            <button
-              type="button"
-              onClick={() => { setActiveTab('login'); setErrorMessage(''); setSuccessMessage(''); }}
-              className={`flex-1 pb-3 text-sm font-semibold tracking-wide transition-all relative ${
-                activeTab === 'login' ? 'text-[#F7E7C1] font-bold' : 'text-[#A09BAE] hover:text-[#F7E7C1]'
-              }`}
-            >
-              Iniciar sesión
-              {activeTab === 'login' && (
-                <span className="absolute bottom-0 left-4 right-4 h-0.5 bg-gradient-to-r from-transparent via-[#E5B54F] to-transparent shadow-[0_0_8px_#E5B54F]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setActiveTab('register'); setErrorMessage(''); setSuccessMessage(''); }}
-              className={`flex-1 pb-3 text-sm font-semibold tracking-wide transition-all relative ${
-                activeTab === 'register' ? 'text-[#F7E7C1] font-bold' : 'text-[#A09BAE] hover:text-[#F7E7C1]'
-              }`}
-            >
-              Crear cuenta
-              {activeTab === 'register' && (
-                <span className="absolute bottom-0 left-4 right-4 h-0.5 bg-gradient-to-r from-transparent via-[#E5B54F] to-transparent shadow-[0_0_8px_#E5B54F]" />
-              )}
-            </button>
-          </div>
-
-          {errorMessage && (
-            <div className="mb-5 p-3.5 rounded-xl bg-red-950/70 border border-red-500/40 text-red-200 text-xs flex items-center gap-2.5">
-              <span className="material-symbols-outlined text-red-400 text-base shrink-0">error</span>
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {successMessage && (
-            <div className="mb-5 p-3.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-xs flex items-center gap-2.5">
-              <span className="material-symbols-outlined text-emerald-400 text-base shrink-0">check_circle</span>
-              <span>{successMessage}</span>
-            </div>
-          )}
-
-          {/* LOGIN FORM (Compatible con Google Password Manager & Apple Keychain) */}
-          {activeTab === 'login' && (
-            <form onSubmit={handleLoginSubmit} method="post" autoComplete="on" className="space-y-4">
-              <div className="relative">
-                <div className="mystic-input rounded-xl px-4 py-3.5 flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#A09BAE] text-lg">person</span>
-                  <input
-                    id="kabaly-login-username"
-                    name="username"
-                    type="text"
-                    inputMode="email"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Correo electrónico o @usuario"
-                    className="bg-transparent flex-1 text-xs sm:text-sm text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="relative">
-                <div className="mystic-input rounded-xl px-4 py-3.5 flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#A09BAE] text-lg">lock</span>
-                  <input
-                    id="kabaly-login-password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Contraseña"
-                    className="bg-transparent flex-1 text-xs sm:text-sm text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="text-[#A09BAE] hover:text-[#E5B54F] transition-colors"
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                  >
-                    <span className="material-symbols-outlined text-lg">
-                      {showPassword ? 'visibility_off' : 'visibility'}
+                  <div className="relative">
+                    <span
+                      className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-lg"
+                      style={{ color: 'var(--auth-text-muted)' }}
+                    >
+                      lock
                     </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-0.5 text-xs">
-                <label className="flex items-center gap-2 text-[#A09BAE] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="rounded border-white/20 text-[#E5B54F] focus:ring-0 bg-transparent"
-                  />
-                  <span>Mantener sesión</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotEmail(email.includes('@') && !email.startsWith('@') ? email : '');
-                    setForgotStep('request');
-                    setForgotError('');
-                    setShowForgotModal(true);
-                  }}
-                  className="text-[#A09BAE] hover:text-[#E5B54F] transition-colors"
-                >
-                  ¿Has olvidado tu contraseña?
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="gold-gradient-btn w-full py-3.5 rounded-full text-xs sm:text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 mt-2 disabled:opacity-50"
-              >
-                <span>{isLoading ? 'Entrando al cosmos...' : 'Entrar en KABALY'}</span>
-                <span className="text-sm">✦</span>
-              </button>
-
-              {/* OAuth Social Login Section */}
-              <div className="pt-4">
-                <div className="relative flex items-center justify-center mb-4">
-                  <div className="border-t border-white/10 w-full" />
-                  <span className="bg-[#150B23] px-3 text-[11px] text-[#A09BAE] uppercase tracking-wider whitespace-nowrap">
-                    o continúa con
-                  </span>
-                  <div className="border-t border-white/10 w-full" />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handleOAuthRedirect('google')}
-                    className="mystic-input rounded-xl py-2.5 px-3 flex items-center justify-center gap-2.5 hover:border-[#E5B54F]/50 transition-all text-xs font-semibold text-[#F7E7C1]"
-                  >
-                    <svg className="w-4 h-4" viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                    </svg>
-                    <span>Google</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleOAuthRedirect('apple')}
-                    className="mystic-input rounded-xl py-2.5 px-3 flex items-center justify-center gap-2.5 hover:border-[#E5B54F]/50 transition-all text-xs font-semibold text-[#F7E7C1]"
-                  >
-                    <svg className="w-4 h-4 fill-current text-white" viewBox="0 0 170 170">
-                      <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.74 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.16-1.9-14.42-6.08-3.69-3.04-7.68-7.81-11.97-14.3-5.74-8.73-10.24-18.73-13.48-29.99-3.25-11.26-4.88-22.09-4.88-32.48 0-14.13 3.65-25.96 10.96-35.48 7.31-9.52 16.43-14.39 27.35-14.61 4.79 0 10.15 1.25 16.08 3.76 5.92 2.51 9.77 3.82 11.53 3.92 1.52-.1 5.56-1.46 12.12-4.08 6.56-2.61 12.35-3.81 17.38-3.59 13.06.66 23.36 5.32 30.9 13.98-11.53 6.96-17.18 16.63-16.96 29.02.22 9.68 4.02 17.65 11.41 23.91 7.39 6.26 16.19 9.89 26.41 10.87-2.17 6.42-4.67 12.63-7.51 18.63zM119.22 33.15c0-7.18 2.61-13.92 7.82-20.21 5.22-6.29 11.63-10.35 19.24-12.18.22 1.41.33 2.72.33 3.92 0 7.07-2.67 13.92-8.01 20.55-5.33 6.63-11.75 10.45-19.25 11.43-.07-1.19-.13-2.36-.13-3.51z" />
-                    </svg>
-                    <span>Apple</span>
-                  </button>
-                </div>
-              </div>
-            </form>
-          )}
-
-          {/* REGISTER FORM (Compatible con Google Password Manager & Apple Keychain) */}
-          {activeTab === 'register' && (
-            <form onSubmit={handleRegisterSubmit} method="post" autoComplete="on" className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                    Nombre
-                  </label>
-                  <div className="mystic-input rounded-xl px-3.5 py-3 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#A09BAE] text-base">person</span>
                     <input
-                      name="given-name"
-                      type="text"
-                      autoComplete="given-name"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Nombre"
-                      className="bg-transparent flex-1 min-w-0 text-xs text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                    Apellidos
-                  </label>
-                  <div className="mystic-input rounded-xl px-3.5 py-3 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#A09BAE] text-base">badge</span>
-                    <input
-                      name="family-name"
-                      type="text"
-                      autoComplete="family-name"
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Apellidos"
-                      className="bg-transparent flex-1 min-w-0 text-xs text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                  Correo Electrónico
-                </label>
-                <div className="mystic-input rounded-xl px-4 py-3 flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#A09BAE] text-base">mail</span>
-                  <input
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    autoCapitalize="none"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="tu@correo.com"
-                    className="bg-transparent flex-1 text-xs text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                    Contraseña (mín. 8)
-                  </label>
-                  <div className="mystic-input rounded-xl px-3.5 py-3 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#A09BAE] text-base">lock</span>
-                    <input
-                      name="new-password"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
+                      name="password"
+                      autoComplete="current-password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="bg-transparent flex-1 min-w-0 text-xs text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
+                      placeholder="Tu contraseña"
+                      className="auth-input-field w-full rounded-xl pl-11 pr-11 py-3 text-sm border outline-none transition-all"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="text-[#A09BAE] hover:text-[#E5B54F] transition-colors shrink-0"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg transition-transform active:scale-90"
+                      style={{ color: 'var(--auth-text-muted)' }}
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                     >
-                      <span className="material-symbols-outlined text-base">
+                      <span className="material-symbols-outlined text-lg">
                         {showPassword ? 'visibility_off' : 'visibility'}
                       </span>
                     </button>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                    Confirmar Contraseña
-                  </label>
-                  <div className="mystic-input rounded-xl px-3.5 py-3 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#A09BAE] text-base">lock_clock</span>
+                <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#79529D]"
+                  />
+                  <span style={{ color: 'var(--auth-text-muted)' }}>Mantener mi sesión iniciada en este dispositivo</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="auth-btn-amethyst w-full py-3.5 rounded-2xl text-sm font-bold tracking-wide shadow-[0_10px_28px_rgba(121,82,157,0.34)] hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+                  style={{ backgroundColor: '#79529D', color: '#FFFFFF' }}
+                >
+                  {isLoading ? (
+                    <span>Conectando...</span>
+                  ) : (
+                    <>
+                      <span>Entrar en KABALY</span>
+                      <span className="text-[#F5E2B3]">✦</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              /* FORMULARIO REGISTRO */
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Nombre *
+                    </label>
                     <input
-                      name="confirm-password"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
+                      type="text"
+                      name="given-name"
+                      autoComplete="given-name"
                       required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="bg-transparent flex-1 min-w-0 text-xs text-[#F7E7C1] placeholder-[#A09BAE]/70 outline-none"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Tu nombre"
+                      className="auth-input-field w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none transition-all"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="text-[#A09BAE] hover:text-[#E5B54F] transition-colors shrink-0"
-                    >
-                      <span className="material-symbols-outlined text-base">
-                        {showConfirmPassword ? 'visibility_off' : 'visibility'}
-                      </span>
-                    </button>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Apellidos
+                    </label>
+                    <input
+                      type="text"
+                      name="family-name"
+                      autoComplete="family-name"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      placeholder="Opcional"
+                      className="auth-input-field w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none transition-all"
+                    />
                   </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                  ☉ Signo Solar (Opcional)
-                </label>
-                <div className="mystic-input rounded-xl px-3 py-2 flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#E5B54F] text-base">auto_awesome</span>
-                  <select
-                    value={sunSign}
-                    onChange={(e) => setSunSign(e.target.value)}
-                    className="bg-transparent flex-1 text-xs text-[#F7E7C1] outline-none cursor-pointer"
-                  >
-                    <option value="" className="bg-[#120B1D]">Selecciona tu signo zodiacal...</option>
-                    {ZODIAC_SIGNS.map((s) => (
-                      <option key={s} value={s} className="bg-[#120B1D] text-[#F7E7C1]">
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#E5B54F] uppercase tracking-wider mb-1">
-                  Propósito en KABALY
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRole('cliente')}
-                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
-                      role === 'cliente'
-                        ? 'bg-[#E5B54F]/20 border-[#E5B54F] text-[#F7E7C1]'
-                        : 'border-white/10 text-[#A09BAE] hover:border-white/20'
-                    }`}
-                  >
-                    ✦ Buscador Espiritual
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole('tarotista')}
-                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
-                      role === 'tarotista'
-                        ? 'bg-[#E5B54F]/20 border-[#E5B54F] text-[#F7E7C1]'
-                        : 'border-white/10 text-[#A09BAE] hover:border-white/20'
-                    }`}
-                  >
-                    🔮 Vidente / Oráculo
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1 text-[11px] text-[#A09BAE]">
-                <label className="flex items-start gap-2 cursor-pointer">
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                    Correo electrónico *
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={isAgeVerified}
-                    onChange={(e) => setIsAgeVerified(e.target.checked)}
-                    className="mt-0.5 rounded border-white/20 text-[#E5B54F] focus:ring-0 bg-transparent"
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="tu@correo.com"
+                    className="auth-input-field w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none transition-all"
                   />
-                  <span>Confirmo que soy mayor de 18 años.</span>
-                </label>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={acceptedTerms}
-                    onChange={(e) => setAcceptedTerms(e.target.checked)}
-                    className="mt-0.5 rounded border-white/20 text-[#E5B54F] focus:ring-0 bg-transparent"
-                  />
-                  <span>
-                    Acepto los{' '}
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal?.('terms')}
-                      className="text-[#E5B54F] underline"
-                    >
-                      Términos de servicio
-                    </button>{' '}
-                    y la{' '}
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegal?.('privacy')}
-                      className="text-[#E5B54F] underline"
-                    >
-                      Política de privacidad (RGPD)
-                    </button>.
-                  </span>
-                </label>
-              </div>
+                </div>
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="gold-gradient-btn w-full py-3.5 rounded-full text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 mt-2 disabled:opacity-50"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Contraseña *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="new-password"
+                        autoComplete="new-password"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Mín. 8 caracteres"
+                        className="auth-input-field w-full rounded-xl pl-3.5 pr-10 py-2.5 text-sm border outline-none transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
+                        style={{ color: 'var(--auth-text-muted)' }}
+                      >
+                        <span className="material-symbols-outlined text-base">
+                          {showPassword ? 'visibility_off' : 'visibility'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Confirmar *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        minLength={8}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Repite contraseña"
+                        className="auth-input-field w-full rounded-xl pl-3.5 pr-10 py-2.5 text-sm border outline-none transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
+                        style={{ color: 'var(--auth-text-muted)' }}
+                      >
+                        <span className="material-symbols-outlined text-base">
+                          {showConfirmPassword ? 'visibility_off' : 'visibility'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Perfil
+                    </label>
+                    <select
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as UserRole)}
+                      className="auth-input-field w-full rounded-xl px-3 py-2.5 text-xs border outline-none"
+                    >
+                      <option value="cliente">Explorador / Usuario</option>
+                      <option value="tarotista">Guía / Tarotista</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--auth-text)' }}>
+                      Signo solar
+                    </label>
+                    <select
+                      value={sunSign}
+                      onChange={(e) => setSunSign(e.target.value)}
+                      className="auth-input-field w-full rounded-xl px-3 py-2.5 text-xs border outline-none"
+                    >
+                      <option value="">Opcional</option>
+                      {ZODIAC_SIGNS.map((z) => (
+                        <option key={z} value={z}>
+                          {z}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isAgeVerified}
+                      onChange={(e) => setIsAgeVerified(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded accent-[#79529D]"
+                    />
+                    <span style={{ color: 'var(--auth-text-muted)' }}>Confirmo que soy mayor de 18 años.</span>
+                  </label>
+                  <label className="flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => setAcceptedTerms(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded accent-[#79529D]"
+                    />
+                    <span style={{ color: 'var(--auth-text-muted)' }}>
+                      Acepto los{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('terms')}
+                        className="underline font-semibold"
+                        style={{ color: 'var(--auth-amethyst)' }}
+                      >
+                        Términos
+                      </button>{' '}
+                      y la{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('privacy')}
+                        className="underline font-semibold"
+                        style={{ color: 'var(--auth-amethyst)' }}
+                      >
+                        Política de Privacidad
+                      </button>
+                      .
+                    </span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="auth-btn-amethyst w-full py-3.5 rounded-2xl text-sm font-bold tracking-wide shadow-[0_10px_28px_rgba(121,82,157,0.34)] hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60"
+                  style={{ backgroundColor: '#79529D', color: '#FFFFFF' }}
+                >
+                  {isLoading ? 'Creando tu cuenta...' : 'Crear cuenta en KABALY ✦'}
+                </button>
+              </form>
+            )}
+
+            {/* SEPARADOR */}
+            <div className="my-5 flex items-center gap-3">
+              <div className="flex-1 h-px" style={{ backgroundColor: 'var(--auth-card-border)' }} />
+              <span
+                className="text-[11px] font-semibold uppercase tracking-widest"
+                style={{ color: 'var(--auth-text-muted)' }}
               >
-                <span>{isLoading ? 'Creando cuenta...' : 'Crear Cuenta Permanente'}</span>
-                <span className="text-sm">✦</span>
-              </button>
+                o continúa con
+              </span>
+              <div className="flex-1 h-px" style={{ backgroundColor: 'var(--auth-card-border)' }} />
+            </div>
 
-              {/* OAuth quick registration */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleOAuthRedirect('google')}
-                  className="mystic-input rounded-xl py-2 px-3 flex items-center justify-center gap-2 hover:border-[#E5B54F]/50 transition-all text-xs font-semibold text-[#F7E7C1]"
-                >
-                  <span>Google</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOAuthRedirect('apple')}
-                  className="mystic-input rounded-xl py-2 px-3 flex items-center justify-center gap-2 hover:border-[#E5B54F]/50 transition-all text-xs font-semibold text-[#F7E7C1]"
-                >
-                  <span>Apple</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {onExploreAsGuest && (
-            <div className="mt-5 text-center pt-3 border-t border-white/5">
+            {/* BOTONES OFICIALES GOOGLE Y APPLE */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={onExploreAsGuest}
-                className="text-xs text-[#E5B54F]/90 hover:text-[#F7E7C1] transition-colors flex items-center justify-center gap-1.5 mx-auto font-medium"
+                onClick={() => handleOAuthRedirect('google')}
+                className="auth-btn-google w-full py-3 px-4 rounded-2xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm hover:shadow-md active:scale-[0.98] transition-all"
+                style={{ backgroundColor: '#FFFFFF', color: '#30263C', borderColor: 'rgba(48,38,60,0.16)' }}
               >
-                <span>Explorar KABALY como invitado</span>
-                <span className="text-sm">→</span>
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                  />
+                </svg>
+                <span>Google</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleOAuthRedirect('apple')}
+                className="auth-btn-apple w-full py-3 px-4 rounded-2xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm hover:opacity-90 active:scale-[0.98] transition-all"
+                style={{ backgroundColor: '#000000', color: '#FFFFFF', borderColor: '#000000' }}
+              >
+                <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+                </svg>
+                <span>Apple</span>
               </button>
             </div>
-          )}
+
+            {/* Explorar como invitado */}
+            {onExploreAsGuest && (
+              <div className="mt-5 text-center">
+                <button
+                  type="button"
+                  onClick={onExploreAsGuest}
+                  className="text-xs font-bold hover:underline inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--auth-amethyst)' }}
+                >
+                  <span>Explorar KABALY como invitado</span>
+                  <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Real Password Recovery Modal */}
+      {/* MODAL DE RECUPERACIÓN DE CONTRASEÑA */}
       {showForgotModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="mystic-card rounded-3xl p-6 max-w-sm w-full border border-[#E5B54F]/30 text-center space-y-3">
-            <span className="material-symbols-outlined text-4xl text-[#E5B54F]">lock_reset</span>
-            <h3 className="font-cinzel text-lg font-bold text-[#F7E7C1]">Recuperar Contraseña</h3>
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4">
+          <div
+            className="auth-card-enter w-full max-w-md rounded-3xl p-6 sm:p-7 border shadow-2xl space-y-4"
+            style={{
+              backgroundColor: isDay ? '#FFFFFF' : '#1C112E',
+              borderColor: 'var(--auth-card-border)',
+              color: 'var(--auth-text)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-cinzel text-lg font-bold" style={{ color: 'var(--auth-text)' }}>
+                Recuperar contraseña
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowForgotModal(false)}
+                className="p-1.5 rounded-full hover:bg-black/5"
+                style={{ color: 'var(--auth-text-muted)' }}
+              >
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
+            </div>
 
             {forgotError && (
-              <div className="p-2.5 rounded-xl bg-red-950/70 border border-red-500/40 text-red-200 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-medium">
                 {forgotError}
               </div>
             )}
 
             {forgotStep === 'request' && (
-              <form onSubmit={handleRequestPasswordReset} className="space-y-3">
-                <p className="text-xs text-[#A09BAE]">
-                  Introduce tu correo electrónico y te enviaremos un código de 6 dígitos y enlace seguro de recuperación.
+              <form onSubmit={handleRequestPasswordReset} className="space-y-4">
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--auth-text-muted)' }}>
+                  Introduce el correo electrónico asociado a tu cuenta y te enviaremos un código seguro de recuperación.
                 </p>
                 <input
                   type="email"
@@ -937,12 +1230,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
                   placeholder="tu@correo.com"
-                  className="mystic-input w-full rounded-xl px-4 py-2.5 text-xs text-[#F7E7C1] outline-none"
+                  className="auth-input-field w-full rounded-xl px-4 py-3 text-sm border outline-none"
                 />
                 <button
                   type="submit"
                   disabled={isResetting}
-                  className="gold-gradient-btn w-full py-2.5 rounded-full text-xs font-bold disabled:opacity-50"
+                  className="auth-btn-amethyst w-full py-3 rounded-2xl text-sm font-bold"
+                  style={{ backgroundColor: '#79529D', color: '#FFFFFF' }}
                 >
                   {isResetting ? 'Enviando...' : 'Enviar código de recuperación'}
                 </button>
@@ -950,33 +1244,35 @@ export const AuthView: React.FC<AuthViewProps> = ({
             )}
 
             {forgotStep === 'reset' && (
-              <form onSubmit={handleConfirmPasswordReset} className="space-y-3 text-left">
-                <p className="text-xs text-[#A09BAE] text-center">
-                  Introduce el código de 6 dígitos recibido en tu correo y tu nueva contraseña.
+              <form onSubmit={handleConfirmPasswordReset} className="space-y-3.5">
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--auth-text-muted)' }}>
+                  Introduce el código que has recibido en tu correo y elige tu nueva contraseña.
                 </p>
                 <input
                   type="text"
                   required
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value)}
-                  placeholder="Código de 6 dígitos"
-                  className="mystic-input w-full rounded-xl px-4 py-2.5 text-xs text-[#F7E7C1] outline-none"
+                  placeholder="Código o token de verificación"
+                  className="auth-input-field w-full rounded-xl px-4 py-3 text-sm border outline-none"
                 />
-                <div className="mystic-input rounded-xl px-3.5 py-2.5 flex items-center gap-2">
+                <div className="relative">
                   <input
                     type={showResetPassword ? 'text' : 'password'}
                     required
+                    minLength={8}
                     value={resetNewPassword}
                     onChange={(e) => setResetNewPassword(e.target.value)}
                     placeholder="Nueva contraseña (mín. 8 caracteres)"
-                    className="bg-transparent flex-1 text-xs text-[#F7E7C1] outline-none"
+                    className="auth-input-field w-full rounded-xl pl-4 pr-11 py-3 text-sm border outline-none"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowResetPassword(!showResetPassword)}
-                    className="text-[#A09BAE] hover:text-[#E5B54F]"
+                    onClick={() => setShowResetPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--auth-text-muted)' }}
                   >
-                    <span className="material-symbols-outlined text-base">
+                    <span className="material-symbols-outlined text-lg">
                       {showResetPassword ? 'visibility_off' : 'visibility'}
                     </span>
                   </button>
@@ -984,35 +1280,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <button
                   type="submit"
                   disabled={isResetting}
-                  className="gold-gradient-btn w-full py-2.5 rounded-full text-xs font-bold disabled:opacity-50"
+                  className="auth-btn-amethyst w-full py-3 rounded-2xl text-sm font-bold"
+                  style={{ backgroundColor: '#79529D', color: '#FFFFFF' }}
                 >
-                  {isResetting ? 'Actualizando...' : 'Establecer nueva contraseña'}
+                  {isResetting ? 'Actualizando...' : 'Guardar nueva contraseña'}
                 </button>
               </form>
             )}
 
             {forgotStep === 'done' && (
-              <div className="space-y-3">
-                <div className="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs">
-                  ¡Contraseña actualizada! Ya puedes iniciar sesión con tu nueva contraseña.
-                </div>
+              <div className="text-center space-y-4 py-2">
+                <span className="material-symbols-outlined text-4xl text-emerald-600">check_circle</span>
+                <p className="text-sm font-semibold" style={{ color: 'var(--auth-text)' }}>
+                  Tu contraseña se ha actualizado correctamente.
+                </p>
                 <button
                   type="button"
-                  onClick={() => setShowForgotModal(false)}
-                  className="gold-gradient-btn w-full py-2.5 rounded-full text-xs font-bold"
+                  onClick={() => {
+                    setShowForgotModal(false);
+                    setActiveTab('login');
+                  }}
+                  className="auth-btn-amethyst w-full py-3 rounded-2xl text-sm font-bold"
+                  style={{ backgroundColor: '#79529D', color: '#FFFFFF' }}
                 >
-                  Ir a Iniciar Sesión
+                  Volver a Iniciar sesión
                 </button>
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowForgotModal(false)}
-              className="text-xs text-[#A09BAE] hover:text-white pt-1"
-            >
-              Cerrar
-            </button>
           </div>
         </div>
       )}

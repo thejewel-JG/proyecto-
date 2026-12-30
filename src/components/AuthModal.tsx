@@ -182,28 +182,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl animate-fade-in overflow-y-auto">
-      <div className="relative mystic-card rounded-3xl p-6 sm:p-8 max-w-md w-full border border-[#E5B54F]/35 shadow-[0_15px_50px_rgba(0,0,0,0.8)] my-8">
+    <div className="auth-awakening-root auth-awakening-day fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#30263C]/45 backdrop-blur-xl animate-fade-in overflow-y-auto">
+      <div className="auth-card-enter relative rounded-3xl p-6 sm:p-8 max-w-md w-full border border-[#79529D]/20 bg-white/95 shadow-[0_20px_60px_rgba(48,38,60,0.22)] my-8">
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-[#A09BAE] hover:text-[#F7E7C1] hover:border-[#E5B54F]/50 transition-colors"
+          className="absolute top-5 right-5 w-8 h-8 rounded-full bg-[#E9DFF5]/70 border border-[#79529D]/20 flex items-center justify-center text-[#665C70] hover:text-[#30263C] transition-colors"
         >
           <span className="material-symbols-outlined text-lg">close</span>
         </button>
 
         {/* Emblem & Brand Header */}
         <div className="text-center mb-6">
-          <div className="w-12 h-12 mx-auto mb-2 flex items-center justify-center">
-            <svg
-              className="w-10 h-10 text-[#E5B54F] drop-shadow-[0_0_15px_rgba(229,181,79,0.7)]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M12 0L14.5 8.5L23 11L14.5 13.5L12 22L9.5 13.5L1 11L9.5 8.5L12 0Z" />
-              <circle cx="12" cy="11" r="2.2" fill="#FFF8E7" />
-            </svg>
-          </div>
+          <img
+            src="/icon-192.png"
+            alt="KABALY"
+            className="w-14 h-14 mx-auto mb-2.5 rounded-2xl object-cover border-2 border-[#D4B46A] shadow-md"
+          />
           <h2 className="font-cinzel text-2xl font-bold tracking-[0.25em] text-[#F7E7C1] uppercase">
             KABALY
           </h2>
