@@ -245,7 +245,13 @@ export async function initDatabase(customPath?: string): Promise<IDatabase> {
   const isProd = process.env.NODE_ENV === 'production';
   const hasMysqlConfig = !!(process.env.DB_PASSWORD && process.env.DB_PASSWORD !== 'TU_PASSWORD_AQUI');
   const dbClient = process.env.DB_CLIENT || (isProd || hasMysqlConfig ? 'mysql' : 'sqlite');
-  const sqlitePath = customPath || process.env.SQLITE_PATH || path.join(process.cwd(), 'kabaly.db');
+  let sqlitePath = customPath || process.env.SQLITE_PATH || path.join(process.cwd(), 'kabaly.db');
+  if (!customPath && !fs.existsSync(path.dirname(sqlitePath))) {
+    const hbuildsConfigDb = path.resolve(process.cwd(), '../../config/kabaly.db');
+    sqlitePath = fs.existsSync(path.dirname(hbuildsConfigDb))
+      ? hbuildsConfigDb
+      : path.join(process.cwd(), 'kabaly.db');
+  }
 
   if (dbClient === 'mysql' && !customPath) {
     const configuredHost = process.env.DB_HOST || '127.0.0.1';
