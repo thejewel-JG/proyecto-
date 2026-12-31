@@ -155,11 +155,22 @@ import {
 } from './src/services/giftAndUnlockService';
 import { processUploadedMedia } from './src/services/storageService';
 import {
+  CLOUDINARY_ROOT_FOLDER,
+  generateSignedUploadParams,
+  isCloudinaryConfigured,
+  normalizeKabalyCategory,
+} from './src/services/cloudinaryService';
+import {
   checkImageSafety,
   compressImageWithSharp,
   extractVideoThumbnailWithFfmpeg,
 } from './src/services/mediaPipelineService';
 import { realtimeHub } from './src/services/realtimeService';
+import {
+  ABLY_CHANNEL_PREFIX,
+  createAblyTokenRequest,
+  isAblyConfigured,
+} from './src/services/ablyService';
 import { sendKabalyEmail, EmailTemplates } from './src/services/emailService';
 
 // Initialize Gemini Client server-side
@@ -861,7 +872,44 @@ export async function createServerApp() {
   // FASE 3: SUBIDA DE ARCHIVOS Y GESTIÓN DE PUBLICACIONES
   // ---------------------------------------------------------------------------
 
-  // 3.1 Subida de fotos y vídeos validados (Híbrido: Cloudinary CDN o Local)
+  // 3.0 Estado de almacenamiento multimedia y firma autenticada de Cloudinary (carpeta exclusiva kabaly/)
+  app.get('/api/media/status', (_req, res) => {
+    res.json({
+      cloudinaryConfigured: isCloudinaryConfigured(),
+      rootFolder: CLOUDINARY_ROOT_FOLDER,
+      subfolders: [
+        `${CLOUDINARY_ROOT_FOLDER}/avatars`,
+        `${CLOUDINARY_ROOT_FOLDER}/posts`,
+        `${CLOUDINARY_ROOT_FOLDER}/stories`,
+        `${CLOUDINARY_ROOT_FOLDER}/reels`,
+        `${CLOUDINARY_ROOT_FOLDER}/chat`,
+      ],
+    });
+  });
+
+  app.post('/api/media/cloudinary-sign', requireAuth, (req, res) => {
+    if (!isCloudinaryConfigured()) {
+      return res.status(503).json({
+        error: 'Cloudinary aún no está configurado en las variables de entorno del servidor.',
+      });
+    }
+    const category = normalizeKabalyCategory(req.body?.category || (req.query?.category as string));
+    const rawType = String(req.body?.resourceType || 'auto').toLowerCase();
+    const resourceType: 'image' | 'video' | 'auto' =
+      rawType === 'video' ? 'video' : rawType === 'image' ? 'image' : 'auto';
+
+    const signed = generateSignedUploadParams({
+      category,
+      resourceType,
+      userId: req.user!.id,
+    });
+    if (!signed) {
+      return res.status(500).json({ error: 'No se pudo generar la firma de subida.' });
+    }
+    res.json({ success: true, ...signed });
+  });
+
+  // 3.1 Subida de fotos y vídeos validados (Cloudinary firmado en carpeta `kabaly/*` con fallback local persistente)
   app.post('/api/upload', requireAuth, (req, res) => {
     uploadMediaMiddleware.single('file')(req, res, async (err: any) => {
       if (err) {
@@ -873,7 +921,10 @@ export async function createServerApp() {
         return res.status(400).json({ error: 'No se ha enviado ningún archivo multimedia.' });
       }
 
-      const isVideo = req.file.mimetype.startsWith('video');
+      const category = normalizeKabalyCategory(
+        (req.query?.category as string) || (req.body?.category as string) || 'posts'
+      );
+      const isVideo = req.file.mimetype.startsWith('video') || req.file.mimetype.startsWith('audio');
       let targetPath = req.file.path;
       let targetFilename = req.file.filename;
       let finalSize = req.file.size;
@@ -889,25 +940,28 @@ export async function createServerApp() {
         targetPath = compressed.filePath;
         targetFilename = compressed.filename;
         finalSize = compressed.size;
-      } else {
+      } else if (!isCloudinaryConfigured()) {
+        // En modo local extraemos miniatura con FFmpeg; en Cloudinary la genera automáticamente (`so_auto`)
         const thumbRes = await extractVideoThumbnailWithFfmpeg(targetPath, targetFilename);
         if (thumbRes.thumbnailPath && thumbRes.thumbnailPublicUrl) {
-          const uploadedThumb = await processUploadedMedia(
-            thumbRes.thumbnailPath,
-            thumbRes.thumbnailPublicUrl,
-            'kabaly_thumbs'
-          );
-          thumbnailUrl = uploadedThumb.url;
+          thumbnailUrl = thumbRes.thumbnailPublicUrl;
         }
       }
 
       const localUrl = `/uploads/${targetFilename}`;
-      const uploaded = await processUploadedMedia(targetPath, localUrl, 'kabaly_media');
+      const uploaded = await processUploadedMedia(targetPath, localUrl, category, {
+        isVideo,
+        userId: req.user!.id,
+      });
 
       res.status(200).json({
         success: true,
         url: uploaded.url,
-        thumbnailUrl: thumbnailUrl || (!isVideo ? uploaded.url : undefined),
+        thumbnailUrl: uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : undefined),
+        blurPlaceholderUrl: uploaded.blurPlaceholderUrl,
+        hlsUrl: uploaded.hlsUrl,
+        publicId: uploaded.publicId,
+        folder: uploaded.folder,
         storageProvider: uploaded.provider,
         type: isVideo ? 'video' : 'image',
         mediaType: isVideo ? 'video' : 'image',
@@ -2907,8 +2961,40 @@ export async function createServerApp() {
   });
 
   // ---------------------------------------------------------------------------
-  // MOTOR EN TIEMPO REAL (SSE + INDICADOR DE ESCRITURA + SEÑALIZACIÓN WEBRTC)
+  // MOTOR EN TIEMPO REAL UNIFICADO (ABLY `kabaly:*` + FALLBACK SSE + WEBRTC)
   // ---------------------------------------------------------------------------
+  app.get('/api/realtime/status', (_req, res) => {
+    res.json({
+      provider: isAblyConfigured() ? 'ably' : 'sse',
+      channelPrefix: ABLY_CHANNEL_PREFIX,
+    });
+  });
+
+  app.get('/api/realtime/ably-token', async (req, res) => {
+    if (!isAblyConfigured()) {
+      return res.status(503).json({ error: 'Ably no está configurado en el servidor.' });
+    }
+    try {
+      let authorizedConversationIds: string[] = [];
+      if (req.user?.id) {
+        const convs = await getUserConversations(req.user.id);
+        authorizedConversationIds = convs.map((c: any) => c.id).filter(Boolean);
+      }
+      const tokenRequest = await createAblyTokenRequest({
+        userId: req.user?.id || null,
+        authorizedConversationIds,
+      });
+      if (!tokenRequest) {
+        return res.status(503).json({ error: 'No se pudo emitir el token Ably.' });
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json(tokenRequest);
+    } catch (err: any) {
+      console.error('[Ably Token Error]:', err);
+      res.status(500).json({ error: 'Error al generar token de tiempo real.' });
+    }
+  });
+
   app.get('/api/realtime/stream', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -2979,22 +3065,39 @@ export async function createServerApp() {
     }
   });
 
-  // Subir adjunto privado para chat
+  // Subir adjunto privado para chat (Cloudinary carpeta `kabaly/chat` con fallback local privado)
   app.post('/api/chat/attachments', requireAuth, uploadPrivateChatMiddleware.single('file'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'No se ha proporcionado ninguna imagen.' });
       }
 
+      let storedFilename = req.file.filename;
+      let storageProvider: 'cloudinary' | 'local' = 'local';
+
+      if (isCloudinaryConfigured()) {
+        const isVideo = req.file.mimetype.startsWith('video') || req.file.mimetype.startsWith('audio');
+        const uploaded = await processUploadedMedia(
+          req.file.path,
+          req.file.filename,
+          'chat',
+          { isVideo, userId: req.user!.id }
+        );
+        if (uploaded.provider === 'cloudinary' && uploaded.url) {
+          storedFilename = uploaded.url;
+          storageProvider = 'cloudinary';
+        }
+      }
+
       const attach = await createChatAttachment({
         userId: req.user!.id,
-        filename: req.file.filename,
+        filename: storedFilename,
         originalName: req.file.originalname,
         mimeType: req.file.mimetype,
         size: req.file.size,
       });
 
-      res.status(201).json({ success: true, ...attach });
+      res.status(201).json({ success: true, storageProvider, ...attach });
     } catch (err: any) {
       const status = err.status || 500;
       res.status(status).json({ error: err.message || 'Error al subir adjunto de chat.' });
@@ -3005,6 +3108,13 @@ export async function createServerApp() {
   app.get('/api/chat/attachments/:id', requireAuth, async (req, res) => {
     try {
       const attachInfo = await getChatAttachmentForUser(req.params.id, req.user!.id);
+
+      // Si el adjunto se almacenó en Cloudinary (`kabaly/chat`), redirigir tras validar membresía
+      if (attachInfo.filename && attachInfo.filename.startsWith('https://')) {
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.redirect(302, attachInfo.filename);
+      }
+
       const filePath = path.join(PRIVATE_CHAT_DIR, attachInfo.filename);
 
       if (!fs.existsSync(filePath)) {

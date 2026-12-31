@@ -71,7 +71,7 @@ export const CreateStoryModal: React.FC<CreateStoryModalProps> = ({
       const formData = new FormData();
       formData.append('file', selectedFile);
 
-      const upRes = await fetch('/api/upload', {
+      const upRes = await fetch('/api/upload?category=stories', {
         method: 'POST',
         body: formData,
       });

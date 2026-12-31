@@ -18,6 +18,7 @@ export default defineConfig(() => {
             if (id.includes('livekit-client')) return 'vendor-livekit';
             if (id.includes('lottie-web')) return 'vendor-lottie';
             if (id.includes('hls.js')) return 'vendor-hls';
+            if (id.includes('ably')) return 'vendor-ably';
             if (id.includes('@mediapipe')) return 'vendor-mediapipe';
           },
         },

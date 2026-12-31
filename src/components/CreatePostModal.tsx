@@ -2,26 +2,41 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Category, Video } from '../types';
 import { getSecureToken } from '../utils/nativeBridge';
 import { FabricPhotoEditor } from './FabricPhotoEditor';
-import { PixiCosmicOverlay } from './PixiCosmicOverlay';
+import { KabalyEffectCanvas } from './KabalyEffectCanvas';
+import { MusicLibraryDrawer } from './MusicLibraryDrawer';
 import { playShutterSound } from '../utils/soundEffects';
+import {
+  ActiveAudioEngine,
+  KabalyAudioTrack,
+  startKabalyTrackPlayback,
+} from '../utils/kabalyAudioLibrary';
+import {
+  computeFilterCss,
+  KABALY_ANIMATED_EFFECTS,
+  KABALY_VISUAL_FILTERS,
+  KabalyEffectId,
+} from '../utils/kabalyFiltersAndEffects';
+import {
+  captureVideoCoverFrame,
+  exportEditedPhoto,
+  exportEditedVideo,
+  MediaEditOptions,
+  TransitionType,
+} from '../utils/mediaExportPipeline';
 
-const STUDIO_SOUNDS: { id: string; label: string }[] = [
-  { id: 'original', label: 'Audio Original' },
-  { id: '432hz', label: 'Sintonía Cósmica 432Hz' },
-  { id: 'cuencos', label: 'Cuencos Tibetanos 528Hz' },
-  { id: 'astral', label: 'Lluvia Astral Nocturna' },
-];
-
-const QUICK_STICKERS = ['✨', '🌙', '🔮', '🪐', '🕯️', '💫', '🦋', '🧿'];
-
-const BEAUTY_FILTERS: { id: string; label: string; css: string }[] = [
-  { id: 'natural', label: 'Natural', css: '' },
-  { id: 'beauty', label: 'Belleza ✨', css: 'brightness(1.06) contrast(0.96) saturate(1.12) blur(0.3px)' },
-  { id: 'gold', label: 'Oro Solar', css: 'sepia(0.22) saturate(1.4) brightness(1.05)' },
-  { id: 'mystic', label: 'Amatista', css: 'hue-rotate(15deg) saturate(1.28) contrast(1.06)' },
+const QUICK_STICKERS = ['✨', '🌙', '🔮', '🪐', '🕯️', '💫', '🦋', '🧿', '💜', '🌟'];
+const TEXT_COLORS = ['#FFFFFF', '#E5B54F', '#E9DFF5', '#F5DFE8', '#30233E'];
+const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
+const TIMER_OPTIONS: (0 | 3 | 10)[] = [0, 3, 10];
+const TRANSITIONS: { id: TransitionType; label: string }[] = [
+  { id: 'none', label: 'Ninguna' },
+  { id: 'fade', label: 'Fundido' },
+  { id: 'gold_flash', label: 'Destello dorado' },
+  { id: 'zoom', label: 'Zoom suave' },
 ];
 
 export type StudioMode = 'foto' | 'reels' | 'historia' | 'live';
+type EditorPanel = 'none' | 'filters' | 'effects' | 'clips' | 'text' | 'framing' | 'publish';
 
 interface CreatePostModalProps {
   isOpen: boolean;
@@ -54,32 +69,63 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 }) => {
   const [studioMode, setStudioMode] = useState<StudioMode>(initialMode);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
-  const [deviceIndex, setDeviceIndex] = useState(0);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [countdownTimer, setCountdownTimer] = useState<0 | 3 | 10>(0);
+  const [countdownRemaining, setCountdownRemaining] = useState<number>(0);
 
-  // Captured / selected media & publish form
+  // Zoom natural (1.0x sin ampliación involuntaria; pellizco habilitado si el usuario hace zoom)
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number; hardware: boolean }>({
+    min: 1,
+    max: 3,
+    hardware: false,
+  });
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+
+  // Contenido capturado / seleccionado y editor a pantalla completa
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [mediaType, setMediaType] = useState<'image' | 'video'>('video');
-  const [showPublishForm, setShowPublishForm] = useState(false);
-  const [beautyFilter, setBeautyFilter] = useState<string>('natural');
-  const [showFabricEditor, setShowFabricEditor] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
+  const [activeEditorPanel, setActiveEditorPanel] = useState<EditorPanel>('none');
+
+  // Filtros visuales reales (11) + intensidad (0-100%)
+  const [filterId, setFilterId] = useState<string>('natural');
+  const [filterIntensity, setFilterIntensity] = useState<number>(80);
+
+  // Efectos animados exclusivos de Kabaly (9 ambientales)
+  const [effectId, setEffectId] = useState<KabalyEffectId>('none');
+
+  // Biblioteca musical real de Kabaly
+  const [selectedTrack, setSelectedTrack] = useState<KabalyAudioTrack | null>(null);
+  const [showMusicDrawer, setShowMusicDrawer] = useState(false);
+  const [musicVolume, setMusicVolume] = useState<number>(0.75);
+  const [originalVolume, setOriginalVolume] = useState<number>(1);
+  const [musicStartSec, setMusicStartSec] = useState<number>(0);
+
+  // Herramientas de edición de vídeo
+  const [videoDurationSec, setVideoDurationSec] = useState<number>(15);
+  const [trimStartSec, setTrimStartSec] = useState<number>(0);
+  const [trimEndSec, setTrimEndSec] = useState<number>(15);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [transition, setTransition] = useState<TransitionType>('none');
+  const [coverTimeSec, setCoverTimeSec] = useState<number>(0);
+  const [splitMarkers, setSplitMarkers] = useState<number[]>([]);
+
+  // Textos, stickers, encuadre y flash
+  const [overlayText, setOverlayText] = useState('');
+  const [overlayTextColor, setOverlayTextColor] = useState('#FFFFFF');
+  const [selectedStickers, setSelectedStickers] = useState<string[]>([]);
+  const [framingMode, setFramingMode] = useState<'contain' | 'cover'>('contain');
   const [flashEnabled, setFlashEnabled] = useState(false);
   const [screenFlash, setScreenFlash] = useState(false);
-  const [framingMode, setFramingMode] = useState<'cover' | 'contain'>('cover');
-  const [effectsActive, setEffectsActive] = useState(false);
-  const [selectedSound, setSelectedSound] = useState(STUDIO_SOUNDS[0]);
-  const [showSoundPicker, setShowSoundPicker] = useState(false);
-  const [showStickerPicker, setShowStickerPicker] = useState(false);
-  const [selectedStickers, setSelectedStickers] = useState<string[]>([]);
-  const [overlayText, setOverlayText] = useState('');
-  const [showTextOverlayInput, setShowTextOverlayInput] = useState(false);
-  const [showPublishDrawer, setShowPublishDrawer] = useState(false);
+  const [showFabricEditor, setShowFabricEditor] = useState(false);
 
+  // Metadatos de publicación
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('Tarot');
@@ -89,83 +135,140 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     () => `idemp_${Date.now()}_${Math.random().toString(36).slice(2)}`
   );
 
-  const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'saving' | 'done' | 'error'>('idle');
+  // Estado de exportación y subida
+  const [uploadStatus, setUploadStatus] = useState<'idle' | 'processing' | 'uploading' | 'saving' | 'done' | 'error'>('idle');
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [publishSuccessToast, setPublishSuccessToast] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
 
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const editorVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const appendClipInputRef = useRef<HTMLInputElement | null>(null);
+  const previewAudioCtxRef = useRef<AudioContext | null>(null);
+  const previewAudioEngineRef = useRef<ActiveAudioEngine | null>(null);
+
+  const stopPreviewMusic = useCallback(() => {
+    if (previewAudioEngineRef.current) {
+      previewAudioEngineRef.current.stop();
+      previewAudioEngineRef.current = null;
+    }
+    if (previewAudioCtxRef.current) {
+      previewAudioCtxRef.current.close().catch(() => {});
+      previewAudioCtxRef.current = null;
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
+    stopPreviewMusic();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
       } catch {}
     }
     if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
       mediaStreamRef.current = null;
+    }
+    if (videoPreviewRef.current) {
+      videoPreviewRef.current.srcObject = null;
     }
     setCameraStream(null);
     setIsRecording(false);
-  }, []);
+    setCountdownRemaining(0);
+  }, [stopPreviewMusic]);
 
-  const startCamera = useCallback(
-    async (targetFacing: 'user' | 'environment', explicitDeviceId?: string) => {
-      setCameraError(null);
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCameraError('Tu navegador no permite acceso directo a la cámara. Puedes subir fotos o vídeos desde tu galería.');
-        return;
-      }
-
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-        mediaStreamRef.current = null;
-      }
-
-      const videoConstraint: MediaTrackConstraints = explicitDeviceId
-        ? { deviceId: { exact: explicitDeviceId } }
-        : { facingMode: { ideal: targetFacing }, width: { ideal: 1080 }, height: { ideal: 1920 } };
-
-      let stream: MediaStream | null = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: true });
-      } catch {
+  const applyCameraZoom = useCallback(
+    (targetZoom: number) => {
+      const clamped = Math.max(zoomRange.min, Math.min(zoomRange.max, Number(targetZoom.toFixed(2))));
+      setZoomLevel(clamped);
+      const track = mediaStreamRef.current?.getVideoTracks()?.[0];
+      if (track && zoomRange.hardware) {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
-        } catch {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          } catch (err: any) {
-            setCameraError(
-              `No se pudo abrir la cámara (${err?.name || 'permiso denegado'}). Usa el botón de Galería o concede permiso en tu navegador.`
-            );
-            return;
-          }
-        }
-      }
-
-      mediaStreamRef.current = stream;
-      setCameraStream(stream);
-
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        setVideoDevices(devices.filter((d) => d.kind === 'videoinput'));
-      } catch {}
-
-      if (videoPreviewRef.current) {
-        videoPreviewRef.current.srcObject = stream;
-        videoPreviewRef.current.play().catch(() => {});
+          track.applyConstraints({ advanced: [{ zoom: clamped } as any] }).catch(() => {});
+        } catch {}
       }
     },
-    []
+    [zoomRange]
   );
 
-  // Abrir cámara automáticamente en modo Selfie al abrir el estudio
+  const startCamera = useCallback(async (targetFacing: 'user' | 'environment') => {
+    setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError('Tu navegador no permite acceso directo a la cámara. Puedes subir fotos o vídeos desde tu galería.');
+      return;
+    }
+
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+
+    // Encuadre natural sin forzar recortes verticales que provocan zoom digital en móviles
+    const videoConstraint: MediaTrackConstraints = {
+      facingMode: { ideal: targetFacing },
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+    };
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: true });
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err: any) {
+          setCameraError(
+            `No se pudo abrir la cámara (${err?.name || 'permiso denegado'}). Usa el botón de Galería o concede permiso en tu navegador.`
+          );
+          return;
+        }
+      }
+    }
+
+    // Restablecer zoom de hardware al mínimo natural (1.0x) para evitar ampliación involuntaria
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+      try {
+        const caps: any = videoTrack.getCapabilities();
+        if (caps?.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+          const minZ = Math.max(1, caps.zoom.min);
+          const maxZ = Math.min(5, Math.max(minZ + 1, caps.zoom.max));
+          setZoomRange({ min: minZ, max: maxZ, hardware: true });
+          setZoomLevel(minZ);
+          await videoTrack.applyConstraints({ advanced: [{ zoom: minZ } as any] }).catch(() => {});
+        } else {
+          setZoomRange({ min: 1, max: 3, hardware: false });
+          setZoomLevel(1);
+        }
+      } catch {
+        setZoomRange({ min: 1, max: 3, hardware: false });
+        setZoomLevel(1);
+      }
+    } else {
+      setZoomRange({ min: 1, max: 3, hardware: false });
+      setZoomLevel(1);
+    }
+
+    mediaStreamRef.current = stream;
+    setCameraStream(stream);
+
+    if (videoPreviewRef.current) {
+      videoPreviewRef.current.srcObject = stream;
+      videoPreviewRef.current.play().catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen) {
       stopCamera();
@@ -173,8 +276,10 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     }
     setStudioMode(initialMode);
     setFacingMode('user');
-    setShowPublishForm(false);
+    setShowEditor(false);
+    setActiveEditorPanel('none');
     setErrorMessage('');
+    setFramingMode('contain');
     startCamera('user');
 
     return () => {
@@ -182,17 +287,39 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     };
   }, [isOpen, initialMode, startCamera, stopCamera]);
 
-  // Vincular stream al elemento <video> cuando aparece
-  const attachVideoRef = (el: HTMLVideoElement | null) => {
-    videoPreviewRef.current = el;
-    const s = cameraStream || mediaStreamRef.current;
-    if (el && s && el.srcObject !== s) {
-      el.srcObject = s;
-      el.play().catch(() => {});
-    }
-  };
+  // Sincronizar velocidad y volumen en la vista previa del editor
+  useEffect(() => {
+    const vid = editorVideoRef.current;
+    if (!vid || !showEditor || mediaType !== 'video') return;
+    vid.playbackRate = playbackSpeed;
+    vid.volume = Math.max(0, Math.min(1, originalVolume));
+  }, [playbackSpeed, originalVolume, showEditor, mediaType]);
 
-  // Cronómetro de grabación
+  // Sincronizar música seleccionada en la vista previa del editor
+  useEffect(() => {
+    stopPreviewMusic();
+    if (!showEditor || !selectedTrack || showMusicDrawer) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      previewAudioCtxRef.current = ctx;
+      previewAudioEngineRef.current = startKabalyTrackPlayback(
+        ctx,
+        selectedTrack,
+        ctx.destination,
+        musicVolume,
+        musicStartSec
+      );
+    } catch {}
+    return () => stopPreviewMusic();
+  }, [showEditor, selectedTrack, musicStartSec, showMusicDrawer, stopPreviewMusic]);
+
+  useEffect(() => {
+    if (previewAudioEngineRef.current) {
+      previewAudioEngineRef.current.setVolume(musicVolume);
+    }
+  }, [musicVolume]);
+
   useEffect(() => {
     if (!isRecording) {
       setRecordSeconds(0);
@@ -204,15 +331,55 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeFilterCss = computeFilterCss(filterId, filterIntensity);
+
+  const attachVideoRef = (el: HTMLVideoElement | null) => {
+    videoPreviewRef.current = el;
+    const s = cameraStream || mediaStreamRef.current;
+    if (el && s && el.srcObject !== s) {
+      el.srcObject = s;
+      el.play().catch(() => {});
+    }
+  };
+
+  // Gesto de pellizco (pinch-to-zoom) en cámara
+  const handleCameraTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDistRef.current = Math.hypot(dx, dy);
+      pinchStartZoomRef.current = zoomLevel;
+    }
+  };
+
+  const handleCameraTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const ratio = dist / pinchStartDistRef.current;
+      applyCameraZoom(pinchStartZoomRef.current * ratio);
+    }
+  };
+
+  const handleCameraTouchEnd = () => {
+    pinchStartDistRef.current = null;
+  };
+
   const handleFlipCamera = () => {
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
     setFacingMode(nextFacing);
-    if (videoDevices.length > 1) {
-      const nextIdx = (deviceIndex + 1) % videoDevices.length;
-      setDeviceIndex(nextIdx);
-      startCamera(nextFacing, videoDevices[nextIdx].deviceId);
-    } else {
-      startCamera(nextFacing);
+    startCamera(nextFacing);
+  };
+
+  const handleToggleFlash = async () => {
+    const next = !flashEnabled;
+    setFlashEnabled(next);
+    const track = mediaStreamRef.current?.getVideoTracks()?.[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      try {
+        await track.applyConstraints({ advanced: [{ torch: next } as any] });
+      } catch {}
     }
   };
 
@@ -230,11 +397,6 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     if (!ctx) return;
 
     playShutterSound();
-    const activeCss = BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '';
-    if (activeCss) {
-      ctx.filter = activeCss;
-    }
-
     if (flashEnabled) {
       setScreenFlash(true);
       setTimeout(() => setScreenFlash(false), 180);
@@ -254,11 +416,55 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         setSelectedFiles([file]);
         setMediaType('image');
         setPreviewUrls([URL.createObjectURL(file)]);
-        setShowPublishForm(true);
+        setShowEditor(true);
+        setActiveEditorPanel('filters');
       },
       'image/jpeg',
-      0.92
+      0.94
     );
+  };
+
+  const beginActualRecording = () => {
+    const stream = mediaStreamRef.current;
+    if (!stream) {
+      fileInputRef.current?.click();
+      return;
+    }
+    recordedChunksRef.current = [];
+    const mimeCandidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+    const supportedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+
+    try {
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'video/webm' });
+        if (blob.size > 0) {
+          const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+          const file = new File([blob], `kabaly_${studioMode}_${Date.now()}.${ext}`, {
+            type: blob.type || 'video/webm',
+          });
+          previewUrls.forEach((u) => URL.revokeObjectURL(u));
+          setSelectedFiles([file]);
+          setMediaType('video');
+          setPreviewUrls([URL.createObjectURL(file)]);
+          setShowEditor(true);
+          setActiveEditorPanel('filters');
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecording(true);
+    } catch {
+      setErrorMessage('Tu navegador no soporta grabación directa. Puedes subir el vídeo desde tu galería.');
+    }
   };
 
   const handleToggleRecording = () => {
@@ -270,63 +476,31 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       return;
     }
 
-    const stream = mediaStreamRef.current || cameraStream;
-    if (!stream) {
-      fileInputRef.current?.click();
+    if (countdownTimer > 0) {
+      setCountdownRemaining(countdownTimer);
+      let rem = countdownTimer;
+      const iv = window.setInterval(() => {
+        rem -= 1;
+        setCountdownRemaining(rem);
+        if (rem <= 0) {
+          window.clearInterval(iv);
+          beginActualRecording();
+        }
+      }, 1000);
       return;
     }
 
-    recordedChunksRef.current = [];
-    const mimeCandidates = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
-    const supportedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-
-    try {
-      const recorder = supportedMime
-        ? new MediaRecorder(stream, { mimeType: supportedMime })
-        : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const mime = recorder.mimeType || 'video/webm';
-        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-        const blob = new Blob(recordedChunksRef.current, { type: mime });
-        if (blob.size > 0) {
-          const file = new File([blob], `kabaly_reel_${Date.now()}.${ext}`, { type: mime });
-          previewUrls.forEach((u) => URL.revokeObjectURL(u));
-          setSelectedFiles([file]);
-          setMediaType('video');
-          setPreviewUrls([URL.createObjectURL(file)]);
-          setShowPublishForm(true);
-        }
-      };
-
-      recorder.start(250);
-      setIsRecording(true);
-    } catch {
-      setErrorMessage('Tu navegador no soporta grabación directa. Usa el botón de Galería para subir un vídeo.');
-    }
+    beginActualRecording();
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList: File[] = e.target.files ? Array.from<File>(e.target.files) : [];
-    if (fileList.length === 0) return;
+    const files: File[] = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
-    const firstFile = fileList[0];
-    const isVideo = firstFile.type.startsWith('video');
-    const isImage = firstFile.type.startsWith('image');
+    const first = files[0];
+    const isVideo = first.type.startsWith('video');
+    const validFiles = isVideo ? [first] : files.slice(0, 10);
 
-    if (!isVideo && !isImage) {
-      setErrorMessage('Formato no admitido. Válidos: JPG, PNG, WEBP, MP4, WEBM, MOV.');
-      return;
-    }
-
-    const validFiles = isVideo ? [firstFile] : fileList.slice(0, 10);
     for (const f of validFiles) {
       if (f.size > 50 * 1024 * 1024) {
         setErrorMessage(`El archivo ${f.name} supera el límite de 50MB.`);
@@ -339,17 +513,68 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     setSelectedFiles(validFiles);
     setMediaType(isVideo ? 'video' : 'image');
     setPreviewUrls(validFiles.map((f) => URL.createObjectURL(f)));
-    setShowPublishForm(true);
+    setShowEditor(true);
+    setActiveEditorPanel('filters');
+  };
+
+  const handleAppendClip = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('video')) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setErrorMessage('El clip adicional supera el límite de 50MB.');
+      return;
+    }
+    setSelectedFiles((prev) => [...prev, file]);
+    setPreviewUrls((prev) => [...prev, URL.createObjectURL(file)]);
+    if (appendClipInputRef.current) appendClipInputRef.current.value = '';
   };
 
   const handleDiscardCapture = () => {
+    stopPreviewMusic();
     setSelectedFiles([]);
     previewUrls.forEach((u) => URL.revokeObjectURL(u));
     setPreviewUrls([]);
-    setShowPublishForm(false);
+    setShowEditor(false);
+    setActiveEditorPanel('none');
+    setSplitMarkers([]);
+    setTrimStartSec(0);
     setErrorMessage('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
+
+  const uploadSingleFile = (
+    file: File,
+    uploadCategory: string,
+    authToken: string | null,
+    onChunkProgress: (pct: number) => void
+  ): Promise<any> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/upload?category=${encodeURIComponent(uploadCategory)}`);
+      if (authToken) xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onChunkProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onChunkProgress(100);
+            resolve(parsed);
+          } else {
+            reject(new Error(parsed.error || 'Fallo al subir el archivo multimedia.'));
+          }
+        } catch {
+          reject(new Error('Respuesta inválida del servidor al subir el archivo.'));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Error de red al subir el archivo multimedia.'));
+      const formData = new FormData();
+      formData.append('file', file);
+      xhr.send(formData);
+    });
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,75 +585,97 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       return;
     }
 
+    stopPreviewMusic();
     setErrorMessage('');
-    setUploadStatus('uploading');
-    setUploadProgress(0);
+    setUploadStatus('processing');
+    setUploadProgress(5);
     setPublishSuccessToast(null);
 
-    const uploadSingleFile = (
-      file: File,
-      authToken: string | null,
-      onChunkProgress: (pct: number) => void
-    ): Promise<any> =>
-      new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/upload');
-        if (authToken) {
-          xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
-        }
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable && ev.total > 0) {
-            onChunkProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
-          }
-        };
-        xhr.onload = () => {
-          try {
-            const parsed = JSON.parse(xhr.responseText || '{}');
-            if (xhr.status >= 200 && xhr.status < 300) {
-              onChunkProgress(100);
-              resolve(parsed);
-            } else {
-              reject(new Error(parsed.error || 'Fallo al subir el archivo multimedia.'));
-            }
-          } catch {
-            reject(new Error('Respuesta inválida del servidor al subir el archivo.'));
-          }
-        };
-        xhr.onerror = () => reject(new Error('Error de red al subir el archivo multimedia.'));
-        const formData = new FormData();
-        formData.append('file', file);
-        xhr.send(formData);
-      });
+    const editOptions: MediaEditOptions = {
+      filterId,
+      filterIntensity,
+      effectId,
+      overlayText,
+      overlayTextColor,
+      stickers: selectedStickers,
+      framingMode,
+      trimStartSec,
+      trimEndSec,
+      playbackSpeed,
+      transition,
+      originalVolume,
+      musicTrackId: selectedTrack?.id || null,
+      musicVolume,
+      musicStartSec,
+      coverTimeSec,
+    };
 
     try {
       const token = await getSecureToken();
+      const uploadCategory =
+        studioMode === 'historia' ? 'stories' : studioMode === 'reels' ? 'reels' : 'posts';
+
+      // 1. Exportar realmente filtros, efectos, textos, stickers, recorte, velocidad y música
+      let filesToUpload: File[] = [];
+      let customCoverFile: File | null = null;
+
+      if (mediaType === 'image') {
+        const processed: File[] = [];
+        for (let i = 0; i < previewUrls.length; i++) {
+          const hasEdits =
+            (filterId !== 'natural' && filterIntensity > 0) ||
+            effectId !== 'none' ||
+            Boolean(overlayText.trim()) ||
+            selectedStickers.length > 0;
+          if (hasEdits) {
+            const edited = await exportEditedPhoto(previewUrls[i], editOptions);
+            processed.push(edited);
+          } else {
+            processed.push(selectedFiles[i]);
+          }
+          setUploadProgress(Math.round(((i + 1) / previewUrls.length) * 35));
+        }
+        filesToUpload = processed;
+      } else {
+        const editedVideo = await exportEditedVideo(previewUrls, editOptions, (pct) => {
+          setUploadProgress(Math.round(pct * 0.4));
+        });
+        filesToUpload = [editedVideo];
+        if (coverTimeSec > 0.05) {
+          customCoverFile = await captureVideoCoverFrame(previewUrls[0], coverTimeSec, editOptions);
+        }
+      }
+
+      // 2. Subir archivos procesados a Cloudinary (`kabaly/<categoría>`) o servidor
+      setUploadStatus('uploading');
       const uploadedUrls: string[] = [];
       let detectedType: 'image' | 'video' = mediaType;
       let firstThumb = '';
 
-      const totalFiles = selectedFiles.length;
-      for (let i = 0; i < totalFiles; i++) {
-        const file = selectedFiles[i];
-        const uploadData = await uploadSingleFile(file, token, (pct) => {
-          const overall = Math.round(((i + pct / 100) / totalFiles) * 100);
-          setUploadProgress(overall);
+      for (let i = 0; i < filesToUpload.length; i++) {
+        const uploadData = await uploadSingleFile(filesToUpload[i], uploadCategory, token, (pct) => {
+          const overall = 40 + Math.round(((i + pct / 100) / filesToUpload.length) * 55);
+          setUploadProgress(Math.min(96, overall));
         });
         uploadedUrls.push(uploadData.url);
         detectedType = uploadData.mediaType || detectedType;
         if (!firstThumb) firstThumb = uploadData.thumbnailUrl || uploadData.url;
       }
 
+      if (customCoverFile) {
+        const coverUp = await uploadSingleFile(customCoverFile, 'thumbnails', token, () => {});
+        if (coverUp?.url) firstThumb = coverUp.url;
+      }
+
       setUploadProgress(100);
       setUploadStatus('saving');
 
       const extraCaptionParts: string[] = [];
-      if (overlayText.trim()) extraCaptionParts.push(overlayText.trim());
-      if (selectedStickers.length > 0) extraCaptionParts.push(selectedStickers.join(' '));
-      if (selectedSound.id !== 'original') extraCaptionParts.push(`🎵 ${selectedSound.label}`);
+      if (selectedTrack) extraCaptionParts.push(`🎵 ${selectedTrack.title} — ${selectedTrack.artist}`);
       const extraMeta = extraCaptionParts.join(' · ');
 
       if (studioMode === 'historia') {
-        const finalCaption = [title.trim() || description.trim(), extraMeta].filter(Boolean).join(' — ');
+        const finalCaption = [title.trim() || description.trim(), extraMeta].filter(Boolean).join(' · ');
         const storyRes = await fetch('/api/stories', {
           method: 'POST',
           headers: {
@@ -442,9 +689,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           }),
         });
         const storyData = await storyRes.json();
-        if (!storyRes.ok) {
-          throw new Error(storyData.error || 'Error al publicar la historia.');
-        }
+        if (!storyRes.ok) throw new Error(storyData.error || 'Error al publicar la historia.');
+
         setUploadStatus('done');
         setPublishSuccessToast('¡Historia publicada con éxito ✦!');
         onStoryCreated?.();
@@ -455,8 +701,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           setUploadStatus('idle');
           setUploadProgress(0);
           setPublishSuccessToast(null);
+          stopCamera();
           onClose();
-        }, 950);
+        }, 900);
         return;
       }
 
@@ -475,572 +722,640 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           mediaUrls: uploadedUrls.length > 1 ? uploadedUrls : undefined,
           thumbnailUrl: firstThumb,
           mediaType: detectedType,
-          idempotencyKey,
-          isPremium: isExclusive,
-          priceCoins: isExclusive ? Math.max(1, priceCoins) : null,
+          isExclusive,
+          priceCoins: isExclusive ? Math.max(1, priceCoins) : 0,
         }),
       });
-
       const postData = await postRes.json();
-      if (!postRes.ok) {
-        throw new Error(postData.error || 'Error al guardar la publicación.');
-      }
+      if (!postRes.ok) throw new Error(postData.error || 'No se pudo publicar.');
 
       onPostCreated(postData.post);
-      handleDiscardCapture();
-      setTitle('');
-      setDescription('');
-      setIsExclusive(false);
-      setIdempotencyKey(`idemp_${Date.now()}_${Math.random().toString(36).slice(2)}`);
-      setUploadStatus('idle');
+      setUploadStatus('done');
+      setPublishSuccessToast('¡Publicación compartida con éxito ✦!');
+      setTimeout(() => {
+        handleDiscardCapture();
+        setTitle('');
+        setDescription('');
+        setIsExclusive(false);
+        setIdempotencyKey(`idemp_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+        setUploadStatus('idle');
+        setUploadProgress(0);
+        setPublishSuccessToast(null);
+        stopCamera();
+        onClose();
+      }, 900);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Ocurrió un error al publicar.');
+      setErrorMessage(err.message || 'Ocurrió un error al procesar y publicar.');
       setUploadStatus('error');
     }
   };
 
-  const formatTimer = (secs: number) => {
-    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-    const s = (secs % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const handleToggleFlash = async () => {
-    const nextFlash = !flashEnabled;
-    setFlashEnabled(nextFlash);
-    const track = mediaStreamRef.current?.getVideoTracks()?.[0];
-    if (track && typeof track.applyConstraints === 'function') {
-      try {
-        await track.applyConstraints({ advanced: [{ torch: nextFlash } as any] });
-      } catch {
-        // Fallback: screen flash on photo capture if hardware torch is unavailable
-      }
-    }
-  };
+  // Escala visual solo cuando el dispositivo no soporta zoom de hardware
+  const digitalScale = !zoomRange.hardware && zoomLevel > 1 ? zoomLevel : 1;
 
   return (
-    <div className="fixed inset-0 z-[70] w-full h-[100dvh] bg-black overflow-hidden flex flex-col justify-between safe-area-pt safe-area-pb">
+    <div
+      className="fixed inset-0 z-[100] bg-black flex flex-col w-full h-[100dvh] overflow-hidden select-none text-white"
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
+    >
+      {/* Hidden inputs */}
       <input
         ref={fileInputRef}
         type="file"
         multiple={studioMode === 'foto'}
-        accept={studioMode === 'reels' ? 'video/*' : studioMode === 'foto' ? 'image/*' : 'image/*,video/*'}
+        accept={studioMode === 'reels' ? 'video/*' : 'video/*,image/*'}
         onChange={handleFileChange}
         className="hidden"
       />
+      <input
+        ref={appendClipInputRef}
+        type="file"
+        accept="video/*"
+        onChange={handleAppendClip}
+        className="hidden"
+      />
 
-      {screenFlash && (
-        <div className="fixed inset-0 z-50 bg-white pointer-events-none animate-pulse" />
-      )}
-
-      <div className="relative w-full h-full overflow-hidden bg-[#0B0614] flex flex-col justify-between">
-        {/* LIVE CAMERA OR CAPTURED PREVIEW (100% FULL SCREEN) */}
-        <div className="absolute inset-0 z-0 bg-black flex items-center justify-center">
-          {showPublishForm && previewUrls.length > 0 ? (
-            mediaType === 'video' ? (
+      {/* FULLSCREEN VIEWPORT (CAMERA OR EDITOR PREVIEW) */}
+      <div
+        className="relative flex-1 w-full h-full bg-black overflow-hidden flex flex-col justify-between"
+        onTouchStart={!showEditor ? handleCameraTouchStart : undefined}
+        onTouchMove={!showEditor ? handleCameraTouchMove : undefined}
+        onTouchEnd={!showEditor ? handleCameraTouchEnd : undefined}
+      >
+        {/* LIVE CAMERA OR CAPTURED MEDIA */}
+        {!showEditor ? (
+          <>
+            {cameraStream && !cameraError ? (
               <video
+                ref={attachVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`absolute inset-0 w-full h-full ${
+                  framingMode === 'cover' ? 'object-cover' : 'object-contain'
+                } bg-black transition-transform duration-150`}
+                style={{
+                  transform: `${facingMode === 'user' ? 'scaleX(-1)' : ''} scale(${digitalScale})`.trim(),
+                  filter: activeFilterCss,
+                }}
+              />
+            ) : (
+              <div className="absolute inset-0 bg-[#140B22] flex flex-col items-center justify-center p-6 text-center gap-4">
+                <div className="w-20 h-20 rounded-full bg-[#79529D]/30 border border-[#E5B54F]/50 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-4xl text-[#E5B54F]">photo_camera</span>
+                </div>
+                <p className="text-sm font-bold text-white max-w-xs">
+                  {cameraError || 'Activando cámara de Kabaly...'}
+                </p>
+                <div className="flex flex-wrap gap-2 justify-center">
+                  <button
+                    type="button"
+                    onClick={() => startCamera(facingMode)}
+                    className="px-4 py-2 rounded-full bg-[#79529D] text-white text-xs font-bold"
+                  >
+                    Reintentar cámara
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2 rounded-full bg-[#E5B54F] text-[#1C102E] text-xs font-extrabold"
+                  >
+                    Elegir de Galería
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="absolute inset-0 bg-black flex items-center justify-center">
+            {mediaType === 'video' ? (
+              <video
+                ref={editorVideoRef}
                 src={previewUrls[0]}
                 autoPlay
                 loop
                 playsInline
-                controls={!showPublishDrawer}
-                style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
-                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+                onLoadedMetadata={(e) => {
+                  const dur = e.currentTarget.duration;
+                  if (Number.isFinite(dur) && dur > 0) {
+                    const rounded = Math.max(1, Number(dur.toFixed(1)));
+                    setVideoDurationSec(rounded);
+                    setTrimEndSec(rounded);
+                  }
+                }}
+                onTimeUpdate={(e) => {
+                  if (e.currentTarget.currentTime >= trimEndSec && trimEndSec > trimStartSec) {
+                    e.currentTarget.currentTime = trimStartSec;
+                  }
+                }}
+                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'} bg-black`}
+                style={{ filter: activeFilterCss }}
               />
             ) : (
               <img
                 src={previewUrls[0]}
                 alt="Vista previa"
-                style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
-                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'}`}
+                className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'} bg-black`}
+                style={{ filter: activeFilterCss }}
               />
-            )
-          ) : cameraStream ? (
-            <video
-              ref={attachVideoRef}
-              autoPlay
-              muted
-              playsInline
-              style={{ filter: BEAUTY_FILTERS.find((f) => f.id === beautyFilter)?.css || '' }}
-              className={`w-full h-full ${framingMode === 'cover' ? 'object-cover' : 'object-contain'} ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-            />
-          ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#1A0E2E] to-[#0B0614] space-y-4">
-              <span className="material-symbols-outlined text-5xl text-[#E5B54F]">photo_camera</span>
-              <p className="text-xs text-[#F7E7C1] max-w-xs leading-relaxed">
-                {cameraError || 'Activando cámara en modo Selfie...'}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startCamera(facingMode)}
-                  className="px-4 py-2 rounded-full bg-[#24133A] border border-[#E5B54F]/50 text-[#E5B54F] text-xs font-bold"
-                >
-                  Reintentar Cámara
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="gold-gradient-btn px-4 py-2 rounded-full text-xs font-bold"
-                >
-                  Subir de Galería
-                </button>
-              </div>
+            )}
+          </div>
+        )}
+
+        {/* EFECTO ANIMADO EN VIVO (idéntico al que se incrusta al exportar) */}
+        <KabalyEffectCanvas effectId={effectId} />
+
+        {/* TEXTO Y STICKERS SUPERPUESTOS EN PREVIEW */}
+        {overlayText.trim() && (
+          <div className="pointer-events-none absolute top-[18%] inset-x-6 z-20 flex justify-center">
+            <div
+              className="px-4 py-2 rounded-2xl bg-[#140B22]/75 border border-[#D4B46A]/60 text-sm sm:text-base font-bold text-center shadow-2xl max-w-full break-words"
+              style={{ color: overlayTextColor }}
+            >
+              {overlayText}
             </div>
-          )}
+          </div>
+        )}
+        {selectedStickers.length > 0 && (
+          <div className="pointer-events-none absolute bottom-[28%] inset-x-6 z-20 flex justify-center gap-3 flex-wrap">
+            {selectedStickers.map((st, idx) => (
+              <span key={`${st}-${idx}`} className="text-4xl drop-shadow-xl">
+                {st}
+              </span>
+            ))}
+          </div>
+        )}
 
-          {/* PIXI COSMIC VISUAL EFFECTS OVERLAY */}
-          <PixiCosmicOverlay active={effectsActive} />
+        {/* FLASH DE PANTALLA */}
+        {screenFlash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/90" />}
 
-          {/* FLOATING TEXT & STICKERS PREVIEW LAYER */}
-          {(overlayText || selectedStickers.length > 0) && (
-            <div className="absolute inset-0 z-10 pointer-events-none flex flex-col items-center justify-center gap-3 p-6">
-              {selectedStickers.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 text-4xl drop-shadow-lg">
-                  {selectedStickers.map((st, idx) => (
-                    <span key={`${st}-${idx}`}>{st}</span>
-                  ))}
-                </div>
-              )}
-              {overlayText && (
-                <div className="px-4 py-2 rounded-2xl bg-black/55 backdrop-blur-md border border-[#E5B54F]/40 text-white font-cinzel text-lg font-bold text-center shadow-2xl max-w-[85%]">
-                  {overlayText}
-                </div>
-              )}
-            </div>
-          )}
+        {/* CUENTA ATRÁS DEL TEMPORIZADOR */}
+        {countdownRemaining > 0 && (
+          <div className="absolute inset-0 z-50 bg-black/45 flex items-center justify-center">
+            <span className="text-8xl font-black text-[#E5B54F] drop-shadow-[0_0_25px_rgba(229,181,79,0.9)] animate-ping">
+              {countdownRemaining}
+            </span>
+          </div>
+        )}
 
-          <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/75 pointer-events-none" />
-        </div>
-
-        {/* TOP BAR (Close, Recording Timer / Mode Pill + Sound Pill, Framing & Flip) */}
-        <div className="relative z-20 flex items-center justify-between px-4 pt-3 gap-2">
+        {/* TOP BAR */}
+        <div className="relative z-30 flex items-center justify-between px-3.5 pt-3 pb-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent">
           <button
             type="button"
             onClick={() => {
-              if (showPublishForm) {
-                setShowPublishDrawer(false);
+              if (showEditor) {
                 handleDiscardCapture();
               } else {
                 stopCamera();
                 onClose();
               }
             }}
-            className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#E5B54F] shrink-0"
-            title={showPublishForm ? 'Volver a la cámara' : 'Cerrar'}
+            className="w-10 h-10 rounded-full bg-black/65 border border-white/25 text-white flex items-center justify-center hover:bg-black/85"
+            aria-label={showEditor ? 'Descartar y volver' : 'Cerrar estudio'}
           >
-            <span className="material-symbols-outlined text-xl">
-              {showPublishForm ? 'arrow_back' : 'close'}
+            <span className="material-symbols-outlined text-xl">{showEditor ? 'arrow_back' : 'close'}</span>
+          </button>
+
+          {/* Indicador de música activa / botón rápido de música */}
+          <button
+            type="button"
+            onClick={() => setShowMusicDrawer(true)}
+            className="max-w-[56%] px-3.5 py-1.5 rounded-full bg-black/70 border border-[#E5B54F]/50 text-white text-xs font-bold flex items-center gap-1.5 truncate hover:bg-black/85"
+          >
+            <span className="material-symbols-outlined text-[#E5B54F] text-base">music_note</span>
+            <span className="truncate">
+              {selectedTrack ? selectedTrack.title : 'Añadir música'}
             </span>
           </button>
 
-          {isRecording ? (
-            <div className="px-3.5 py-1 rounded-full bg-red-600 text-white text-xs font-extrabold flex items-center gap-2 shadow-lg">
-              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-              <span>REC {formatTimer(recordSeconds)}</span>
-            </div>
+          {!showEditor ? (
+            <button
+              type="button"
+              onClick={handleFlipCamera}
+              className="w-10 h-10 rounded-full bg-black/65 border border-white/25 text-white flex items-center justify-center hover:bg-black/85"
+              title="Cambiar cámara frontal / trasera"
+            >
+              <span className="material-symbols-outlined text-xl">flip_camera_ios</span>
+            </button>
           ) : (
             <button
               type="button"
-              onClick={() => setShowSoundPicker((v) => !v)}
-              className="px-3.5 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-[#E5B54F]/40 text-[#F7E7C1] text-[11px] font-bold tracking-wide flex items-center gap-1.5 max-w-[55vw] truncate"
-              title="Seleccionar música o sonido"
+              onClick={() => setActiveEditorPanel('publish')}
+              className="px-4 py-2 rounded-full bg-[#79529D] hover:bg-[#6a448c] border border-[#E5B54F]/60 text-white text-xs font-extrabold shadow-lg"
             >
-              <span className="material-symbols-outlined text-sm text-[#E5B54F]">music_note</span>
-              <span className="truncate">{selectedSound.label}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setFramingMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
-            className="px-2.5 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center gap-1 hover:border-[#E5B54F] text-[11px] font-bold shrink-0"
-            title="Ajustar encuadre sin deformar"
-          >
-            <span className="material-symbols-outlined text-base text-[#E5B54F]">
-              {framingMode === 'cover' ? 'fit_screen' : 'fullscreen'}
-            </span>
-            <span className="hidden sm:inline">{framingMode === 'cover' ? 'Llenar' : 'Encajar'}</span>
-          </button>
-        </div>
-
-        {/* FLOATING RIGHT SIDE STUDIO TOOLBAR (Flash, Flip, Effects, Text, Stickers, Editor) */}
-        <div className="absolute right-3 top-20 z-20 flex flex-col items-center gap-2.5">
-          {!showPublishForm && (
-            <>
-              <button
-                type="button"
-                onClick={handleFlipCamera}
-                className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center hover:border-[#E5B54F]"
-                title="Cambiar cámara Selfie / Trasera"
-              >
-                <span className="material-symbols-outlined text-lg text-[#E5B54F]">flip_camera_ios</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleFlash}
-                className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
-                  flashEnabled ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
-                }`}
-                title="Flash"
-              >
-                <span className="material-symbols-outlined text-lg">
-                  {flashEnabled ? 'flash_on' : 'flash_off'}
-                </span>
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setEffectsActive((v) => !v)}
-            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
-              effectsActive ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
-            }`}
-            title="Efectos Cósmicos"
-          >
-            <span className="material-symbols-outlined text-lg">auto_awesome</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowTextOverlayInput((v) => !v)}
-            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
-              overlayText ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
-            }`}
-            title="Añadir Texto"
-          >
-            <span className="material-symbols-outlined text-lg">title</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowStickerPicker((v) => !v)}
-            className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
-              selectedStickers.length > 0 ? 'bg-[#E5B54F] border-[#E5B54F] text-[#0B0911]' : 'bg-black/55 border-white/20 text-white'
-            }`}
-            title="Stickers"
-          >
-            <span className="material-symbols-outlined text-lg">sentiment_satisfied</span>
-          </button>
-
-          {showPublishForm && mediaType === 'image' && previewUrls.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowFabricEditor(true)}
-              className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-[#E5B54F]/50 text-[#E5B54F] flex items-center justify-center"
-              title="Editor Avanzado (Dibujo, Stickers, Texto)"
-            >
-              <span className="material-symbols-outlined text-lg">brush</span>
+              Siguiente →
             </button>
           )}
         </div>
 
-        {/* FLOATING SOUND PICKER */}
-        {showSoundPicker && (
-          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-sm bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 space-y-2 shadow-2xl">
-            <div className="flex items-center justify-between text-xs font-bold text-[#F7E7C1]">
-              <span>🎵 Música y Frecuencias</span>
-              <button type="button" onClick={() => setShowSoundPicker(false)} className="text-[#E5B54F]">Cerrar</button>
+        {/* RECORDING BADGE OR ZOOM PILL */}
+        <div className="relative z-30 flex items-center justify-center gap-2 pointer-events-none">
+          {isRecording && (
+            <div className="px-3.5 py-1 rounded-full bg-red-600/90 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg">
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+              REC {formatTimer(recordSeconds)}
             </div>
-            <div className="grid grid-cols-1 gap-1.5">
-              {STUDIO_SOUNDS.map((snd) => (
-                <button
-                  key={snd.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedSound(snd);
-                    setShowSoundPicker(false);
-                  }}
-                  className={`text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between ${
-                    selectedSound.id === snd.id
-                      ? 'bg-[#E5B54F] text-[#0B0911]'
-                      : 'bg-white/5 text-white hover:bg-white/10'
-                  }`}
-                >
-                  <span>{snd.label}</span>
-                  {selectedSound.id === snd.id && <span className="material-symbols-outlined text-sm">check</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* FLOATING STICKER PICKER */}
-        {showStickerPicker && (
-          <div className="absolute right-16 top-44 z-30 bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 shadow-2xl space-y-2">
-            <div className="flex items-center justify-between gap-4 text-[11px] font-bold text-[#F7E7C1]">
-              <span>Stickers</span>
-              {selectedStickers.length > 0 && (
-                <button type="button" onClick={() => setSelectedStickers([])} className="text-red-300">Limpiar</button>
-              )}
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              {QUICK_STICKERS.map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => {
-                    setSelectedStickers((prev) => [...prev.slice(-5), st]);
-                    setShowStickerPicker(false);
-                  }}
-                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#E5B54F]/30 text-xl flex items-center justify-center"
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* FLOATING TEXT OVERLAY INPUT */}
-        {showTextOverlayInput && (
-          <div className="absolute top-28 left-1/2 -translate-x-1/2 z-30 w-[88%] max-w-sm bg-[#140B22]/95 backdrop-blur-xl border border-[#E5B54F]/45 rounded-2xl p-3 flex items-center gap-2 shadow-2xl">
-            <input
-              type="text"
-              value={overlayText}
-              onChange={(e) => setOverlayText(e.target.value)}
-              placeholder="Escribe texto sobre tu escena..."
-              className="flex-1 bg-black/40 border border-white/20 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#E5B54F]"
-            />
+          )}
+          {!showEditor && zoomLevel > 1.02 && (
             <button
               type="button"
-              onClick={() => setShowTextOverlayInput(false)}
-              className="px-3 py-1.5 rounded-xl bg-[#E5B54F] text-[#0B0911] text-xs font-bold"
+              onClick={() => applyCameraZoom(zoomRange.min)}
+              className="pointer-events-auto px-3 py-1 rounded-full bg-black/70 border border-[#E5B54F]/50 text-white text-[11px] font-bold"
             >
-              OK
+              {zoomLevel.toFixed(1)}× · Restablecer
+            </button>
+          )}
+        </div>
+
+        {/* RIGHT FLOATING TOOLBAR (CAMERA MODE) */}
+        {!showEditor && (
+          <div className="absolute right-3 top-20 z-30 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={handleToggleFlash}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center ${
+                flashEnabled
+                  ? 'bg-[#E5B54F] text-[#1C102E] border-[#E5B54F]'
+                  : 'bg-black/65 text-white border-white/25'
+              }`}
+              title="Flash"
+            >
+              <span className="material-symbols-outlined text-lg">{flashEnabled ? 'flash_on' : 'flash_off'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const idx = TIMER_OPTIONS.indexOf(countdownTimer);
+                setCountdownTimer(TIMER_OPTIONS[(idx + 1) % TIMER_OPTIONS.length]);
+              }}
+              className={`w-10 h-10 rounded-full border flex flex-col items-center justify-center text-[10px] font-extrabold ${
+                countdownTimer > 0
+                  ? 'bg-[#E5B54F] text-[#1C102E] border-[#E5B54F]'
+                  : 'bg-black/65 text-white border-white/25'
+              }`}
+              title="Temporizador de grabación"
+            >
+              <span className="material-symbols-outlined text-base leading-none">timer</span>
+              {countdownTimer > 0 && <span className="leading-none">{countdownTimer}s</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFramingMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center ${
+                framingMode === 'cover'
+                  ? 'bg-[#79529D] text-white border-[#E5B54F]'
+                  : 'bg-black/65 text-white border-white/25'
+              }`}
+              title={framingMode === 'contain' ? 'Encuadre natural (sin recorte)' : 'Llenar pantalla'}
+            >
+              <span className="material-symbols-outlined text-lg">
+                {framingMode === 'contain' ? 'fit_screen' : 'crop_free'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveEditorPanel((p) => (p === 'filters' ? 'none' : 'filters'))}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center ${
+                filterId !== 'natural' || activeEditorPanel === 'filters'
+                  ? 'bg-[#79529D] text-white border-[#E5B54F]'
+                  : 'bg-black/65 text-white border-white/25'
+              }`}
+              title="Filtros reales"
+            >
+              <span className="material-symbols-outlined text-lg">auto_fix_high</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveEditorPanel((p) => (p === 'effects' ? 'none' : 'effects'))}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center ${
+                effectId !== 'none' || activeEditorPanel === 'effects'
+                  ? 'bg-[#79529D] text-white border-[#E5B54F]'
+                  : 'bg-black/65 text-white border-white/25'
+              }`}
+              title="Efectos animados Kabaly"
+            >
+              <span className="material-symbols-outlined text-lg">flare</span>
             </button>
           </div>
         )}
 
-        {/* BOTTOM CONTROLS: EITHER CAMERA CAPTURE + MODE TABS, OR PUBLISH SHEET */}
-        {!showPublishForm ? (
-          <div className="relative z-20 px-4 pb-6 space-y-5">
-            {errorMessage && (
-              <div className="p-2.5 rounded-xl bg-red-950/85 border border-red-500/50 text-red-200 text-xs text-center">
-                {errorMessage}
-              </div>
-            )}
+        {/* BOTTOM AREA: CAMERA CONTROLS OR FULL-SCREEN EDITOR PANELS */}
+        <div className="relative z-30 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-3.5 pt-3 pb-4 space-y-3">
+          {errorMessage && (
+            <div className="p-2.5 rounded-xl bg-red-950/90 border border-red-400/50 text-white text-xs text-center font-semibold">
+              {errorMessage}
+            </div>
+          )}
 
-            {/* LIVE MODE CALL TO ACTION */}
-            {studioMode === 'live' ? (
-              <div className="bg-black/65 backdrop-blur-xl border border-[#E5B54F]/40 rounded-3xl p-4 text-center space-y-3">
-                <p className="text-xs text-[#F7E7C1] font-semibold">
-                  Transmite en directo con tu cámara {facingMode === 'user' ? 'frontal (Selfie)' : 'trasera'} para interactuar con tu comunidad en tiempo real.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopCamera();
-                    onClose();
-                    onStartLive?.();
-                  }}
-                  className="gold-gradient-btn w-full py-3 rounded-full text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl"
-                >
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-ping" />
-                  <span>🔴 Iniciar Directo LIVE</span>
-                </button>
-              </div>
-            ) : (
-              /* SHUTTER / RECORD + GALLERY ROW */
-              <div className="flex items-center justify-center gap-8">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex flex-col items-center gap-1 text-white/90 hover:text-[#E5B54F]"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-black/60 border border-white/25 flex items-center justify-center">
-                    <span className="material-symbols-outlined text-xl">photo_library</span>
-                  </div>
-                  <span className="text-[10px] font-semibold">Galería</span>
-                </button>
-
-                {studioMode === 'foto' ? (
-                  <button
-                    type="button"
-                    onClick={handleCapturePhoto}
-                    className="w-20 h-20 rounded-full border-4 border-white p-1 flex items-center justify-center active:scale-90 transition-transform shadow-2xl"
-                    title="Hacer Foto"
-                  >
-                    <span className="w-full h-full rounded-full bg-white block" />
-                  </button>
-                ) : studioMode === 'reels' ? (
-                  <button
-                    type="button"
-                    onClick={handleToggleRecording}
-                    className="w-20 h-20 rounded-full border-4 border-white p-1.5 flex items-center justify-center active:scale-95 transition-transform shadow-2xl"
-                    title={isRecording ? 'Detener grabación' : 'Grabar Reel'}
-                  >
-                    <span
-                      className={`transition-all block ${
-                        isRecording ? 'w-8 h-8 rounded-lg bg-red-600' : 'w-full h-full rounded-full bg-red-600'
-                      }`}
-                    />
-                  </button>
-                ) : (
-                  /* HISTORIA: tap for photo OR hold/toggle record */
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={handleCapturePhoto}
-                      className="w-16 h-16 rounded-full border-4 border-[#E5B54F] p-1 flex items-center justify-center active:scale-90 transition-transform shadow-2xl"
-                      title="Foto para Historia"
-                    >
-                      <span className="w-full h-full rounded-full bg-white block" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleToggleRecording}
-                      className="w-16 h-16 rounded-full border-4 border-red-400 p-1 flex items-center justify-center active:scale-90 transition-transform shadow-2xl"
-                      title={isRecording ? 'Detener vídeo Historia' : 'Grabar vídeo Historia'}
-                    >
-                      <span
-                        className={`transition-all block ${
-                          isRecording ? 'w-6 h-6 rounded-md bg-red-600' : 'w-full h-full rounded-full bg-red-600'
-                        }`}
-                      />
-                    </button>
-                  </div>
+          {/* PANEL DE FILTROS REALES (11 + INTENSIDAD) */}
+          {activeEditorPanel === 'filters' && (
+            <div className="bg-black/80 backdrop-blur-xl border border-white/15 rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-white">
+                <span className="font-bold">Filtro visual · {KABALY_VISUAL_FILTERS.find((f) => f.id === filterId)?.label}</span>
+                {filterId !== 'natural' && (
+                  <span className="text-[#E5B54F] font-bold">{filterIntensity}%</span>
                 )}
-
-                <button
-                  type="button"
-                  onClick={handleFlipCamera}
-                  className="flex flex-col items-center gap-1 text-white/90 hover:text-[#E5B54F]"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-black/60 border border-white/25 flex items-center justify-center">
-                    <span className="material-symbols-outlined text-xl">cameraswitch</span>
-                  </div>
-                  <span className="text-[10px] font-semibold">Girar</span>
-                </button>
               </div>
-            )}
-
-            {/* BEAUTY & AURA FILTERS BAR (MediaPipe / Canvas) */}
-            {studioMode !== 'live' && (
-              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar">
-                {BEAUTY_FILTERS.map((bf) => (
+              {filterId !== 'natural' && (
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={filterIntensity}
+                  onChange={(e) => setFilterIntensity(Number(e.target.value))}
+                  className="w-full accent-[#E5B54F]"
+                />
+              )}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {KABALY_VISUAL_FILTERS.map((f) => (
                   <button
-                    key={bf.id}
+                    key={f.id}
                     type="button"
-                    onClick={() => setBeautyFilter(bf.id)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap transition-all ${
-                      beautyFilter === bf.id
-                        ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
-                        : 'bg-black/55 text-white/85 border-white/15 hover:border-white/40'
+                    onClick={() => setFilterId(f.id)}
+                    className={`flex flex-col items-center gap-1 shrink-0 px-2 py-1 rounded-xl border transition-all ${
+                      filterId === f.id
+                        ? 'border-[#E5B54F] bg-[#79529D]/40'
+                        : 'border-white/15 bg-white/5'
                     }`}
                   >
-                    {bf.label}
+                    <span
+                      className="w-9 h-9 rounded-full border border-white/30 block"
+                      style={{ background: f.swatch }}
+                    />
+                    <span className="text-[10px] font-bold text-white whitespace-nowrap">{f.label}</span>
                   </button>
                 ))}
               </div>
-            )}
+            </div>
+          )}
 
-            {/* TIKTOK / INSTAGRAM BOTTOM MODE TABS */}
-            <div className="flex items-center justify-center gap-2 bg-black/60 backdrop-blur-md rounded-full p-1.5 border border-white/10">
-              {[
-                { id: 'foto', label: 'Foto' },
-                { id: 'reels', label: 'Reels' },
-                { id: 'historia', label: 'Historia' },
-                { id: 'live', label: 'LIVE' },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    if (isRecording) return;
-                    setStudioMode(m.id as StudioMode);
-                    setErrorMessage('');
-                  }}
-                  className={`flex-1 py-1.5 rounded-full text-xs font-bold transition-all ${
-                    studioMode === m.id
-                      ? 'bg-[#E5B54F] text-[#0B0911] shadow'
-                      : 'text-white/75 hover:text-white'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : !showPublishDrawer ? (
-          /* FULL-SCREEN PREVIEW FLOATING ACTION BAR BEFORE PUBLISH */
-          <div className="relative z-20 px-4 pb-6 flex flex-col gap-3">
-            <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar">
-              {BEAUTY_FILTERS.map((bf) => (
-                <button
-                  key={bf.id}
-                  type="button"
-                  onClick={() => setBeautyFilter(bf.id)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap transition-all ${
-                    beautyFilter === bf.id
-                      ? 'bg-[#E5B54F] text-[#0B0911] border-[#E5B54F]'
-                      : 'bg-black/55 text-white/85 border-white/15 hover:border-white/40'
-                  }`}
-                >
-                  {bf.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={handleDiscardCapture}
-                className="px-4 py-3 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white text-xs font-bold"
-              >
-                Repetir toma
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowPublishDrawer(true)}
-                className="gold-gradient-btn flex-1 py-3 rounded-full text-xs font-extrabold uppercase tracking-wider shadow-xl"
-              >
-                Siguiente · Publicar ✦
-              </button>
-            </div>
-          </div>
-        ) : (
-          /* PUBLISH SHEET OVER CAPTURED MEDIA */
-          <form
-            onSubmit={handlePublish}
-            className="relative z-20 bg-[#140B22]/95 backdrop-blur-xl border-t border-[#E5B54F]/40 rounded-t-3xl p-5 space-y-3 max-h-[65dvh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-cinzel text-sm font-bold text-[#F7E7C1]">
-                {studioMode === 'historia'
-                  ? 'Publicar Historia (24h)'
-                  : studioMode === 'foto'
-                  ? `Publicar Foto${selectedFiles.length > 1 ? ` (${selectedFiles.length})` : ''}`
-                  : 'Publicar Reel'}
-              </h3>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPublishDrawer(false)}
-                  className="text-xs text-white/80 hover:text-white"
-                >
-                  Ver pantalla completa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPublishDrawer(false);
-                    handleDiscardCapture();
-                  }}
-                  className="text-xs text-[#E5B54F] font-semibold hover:underline"
-                >
-                  Repetir toma
-                </button>
+          {/* PANEL DE EFECTOS ANIMADOS EXCLUSIVOS DE KABALY */}
+          {activeEditorPanel === 'effects' && (
+            <div className="bg-black/80 backdrop-blur-xl border border-white/15 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white">Efectos ambientales de Kabaly</span>
+                <span className="text-[10px] text-white/65">Se incrustan en el archivo final</span>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {KABALY_ANIMATED_EFFECTS.map((ef) => (
+                  <button
+                    key={ef.id}
+                    type="button"
+                    onClick={() => setEffectId(ef.id)}
+                    className={`px-3 py-2 rounded-xl border flex flex-col items-center gap-1 shrink-0 min-w-[78px] ${
+                      effectId === ef.id
+                        ? 'border-[#E5B54F] bg-[#79529D]/50 text-white'
+                        : 'border-white/15 bg-white/10 text-white'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-lg text-[#E5B54F]">{ef.icon}</span>
+                    <span className="text-[10px] font-bold whitespace-nowrap">{ef.label}</span>
+                  </button>
+                ))}
               </div>
             </div>
+          )}
 
-            {errorMessage && (
-              <div className="p-2.5 rounded-xl bg-red-950/80 border border-red-500/40 text-red-200 text-xs">
-                {errorMessage}
+          {/* PANEL DE RECORTAR, DIVIDIR, UNIR CLIPS, VELOCIDAD Y TRANSICIONES */}
+          {showEditor && activeEditorPanel === 'clips' && mediaType === 'video' && (
+            <div className="bg-black/85 backdrop-blur-xl border border-white/15 rounded-2xl p-3 space-y-3 text-xs text-white">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="flex justify-between font-bold">
+                    <span>Inicio</span>
+                    <span className="text-[#E5B54F]">{trimStartSec.toFixed(1)}s</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0.5, trimEndSec - 0.5)}
+                    step={0.1}
+                    value={trimStartSec}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setTrimStartSec(v);
+                      if (editorVideoRef.current) editorVideoRef.current.currentTime = v;
+                    }}
+                    className="w-full accent-[#E5B54F]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="flex justify-between font-bold">
+                    <span>Fin</span>
+                    <span className="text-[#E5B54F]">{trimEndSec.toFixed(1)}s</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={Math.min(videoDurationSec, trimStartSec + 0.5)}
+                    max={videoDurationSec}
+                    step={0.1}
+                    value={trimEndSec}
+                    onChange={(e) => setTrimEndSec(Number(e.target.value))}
+                    className="w-full accent-[#E5B54F]"
+                  />
+                </label>
               </div>
-            )}
 
-            <div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-white/80">Velocidad:</span>
+                  {SPEED_OPTIONS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setPlaybackSpeed(sp)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                        playbackSpeed === sp ? 'bg-[#E5B54F] text-[#1C102E]' : 'bg-white/15 text-white'
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = editorVideoRef.current?.currentTime || 0;
+                      if (cur > 0.2 && cur < videoDurationSec - 0.2) {
+                        setSplitMarkers((prev) => [...prev, Number(cur.toFixed(1))]);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-sm">content_cut</span>
+                    Dividir ({splitMarkers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => appendClipInputRef.current?.click()}
+                    className="px-2.5 py-1 rounded-full bg-[#79529D] hover:bg-[#6a448c] text-white text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-sm">add_to_queue</span>
+                    Unir clip ({previewUrls.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                <span className="text-[11px] font-bold text-white/80 shrink-0">Transición:</span>
+                {TRANSITIONS.map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => setTransition(tr.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                      transition === tr.id ? 'bg-[#E5B54F] text-[#1C102E]' : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {tr.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* PANEL DE TEXTO PERSONALIZABLE Y STICKERS */}
+          {showEditor && activeEditorPanel === 'text' && (
+            <div className="bg-black/85 backdrop-blur-xl border border-white/15 rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={overlayText}
+                  onChange={(e) => setOverlayText(e.target.value)}
+                  placeholder="Escribe un texto sobre tu foto o vídeo..."
+                  className="flex-1 bg-white/10 border border-white/25 rounded-xl px-3 py-2 text-xs text-white placeholder-white/60 outline-none focus:border-[#E5B54F]"
+                />
+                {overlayText && (
+                  <button
+                    type="button"
+                    onClick={() => setOverlayText('')}
+                    className="px-2.5 py-2 rounded-xl bg-white/15 text-white text-xs font-bold"
+                  >
+                    Borrar
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-white/80 font-semibold">Color:</span>
+                  {TEXT_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setOverlayTextColor(c)}
+                      className={`w-6 h-6 rounded-full border-2 ${
+                        overlayTextColor === c ? 'border-[#E5B54F] scale-110' : 'border-white/40'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+                {selectedStickers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStickers([])}
+                    className="text-[11px] text-[#E5B54F] font-bold"
+                  >
+                    Limpiar stickers
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {QUICK_STICKERS.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setSelectedStickers((prev) => [...prev.slice(-5), st])}
+                    className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-2xl flex items-center justify-center shrink-0"
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* PANEL DE ENCUADRE Y PORTADA */}
+          {showEditor && activeEditorPanel === 'framing' && (
+            <div className="bg-black/85 backdrop-blur-xl border border-white/15 rounded-2xl p-3 space-y-3 text-xs text-white">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">Encuadre sin deformar:</span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFramingMode('contain')}
+                    className={`px-3 py-1.5 rounded-full font-bold ${
+                      framingMode === 'contain' ? 'bg-[#E5B54F] text-[#1C102E]' : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    Natural
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFramingMode('cover')}
+                    className={`px-3 py-1.5 rounded-full font-bold ${
+                      framingMode === 'cover' ? 'bg-[#E5B54F] text-[#1C102E]' : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    Llenar
+                  </button>
+                </div>
+              </div>
+
+              {mediaType === 'video' ? (
+                <label className="block space-y-1">
+                  <span className="flex justify-between font-bold">
+                    <span>Seleccionar portada (fotograma)</span>
+                    <span className="text-[#E5B54F]">{coverTimeSec.toFixed(1)}s</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={videoDurationSec}
+                    step={0.1}
+                    value={coverTimeSec}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      setCoverTimeSec(sec);
+                      if (editorVideoRef.current) editorVideoRef.current.currentTime = sec;
+                    }}
+                    className="w-full accent-[#E5B54F]"
+                  />
+                </label>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowFabricEditor(true)}
+                  className="w-full py-2 rounded-xl bg-[#79529D] text-white font-bold flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-base">brush</span>
+                  Abrir editor avanzado de dibujo / recorte
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* FORMULARIO FINAL DE PUBLICACIÓN */}
+          {showEditor && activeEditorPanel === 'publish' && (
+            <form
+              onSubmit={handlePublish}
+              className="bg-[#181124]/95 backdrop-blur-xl border border-[#D4B46A]/40 rounded-2xl p-3.5 space-y-2.5 text-white"
+            >
               <input
                 type="text"
                 required={studioMode !== 'historia'}
@@ -1051,105 +1366,268 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                     ? 'Texto breve en tu historia (opcional)...'
                     : 'Título de tu publicación *'
                 }
-                className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#F7E7C1] placeholder-[#A09BAE] outline-none focus:border-[#E5B54F]"
+                className="w-full bg-white/10 border border-white/25 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-white/60 outline-none focus:border-[#E5B54F]"
               />
-            </div>
 
-            {studioMode !== 'historia' && (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as Category)}
-                    className="bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3 py-2 text-xs text-[#F7E7C1] outline-none"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c} className="bg-[#140B22]">
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+              {studioMode !== 'historia' && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as Category)}
+                      className="bg-[#231936] border border-white/25 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c} value={c} className="bg-[#181124] text-white">
+                          {c}
+                        </option>
+                      ))}
+                    </select>
 
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0B0911] border border-[#E5B54F]/35 text-xs text-[#F7E7C1] cursor-pointer">
-                    <span>De pago</span>
-                    <input
-                      type="checkbox"
-                      checked={isExclusive}
-                      onChange={(e) => setIsExclusive(e.target.checked)}
-                      className="rounded text-[#E5B54F]"
-                    />
-                  </label>
-                </div>
+                    <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 border border-white/25 text-xs text-white cursor-pointer">
+                      <span>De pago</span>
+                      <input
+                        type="checkbox"
+                        checked={isExclusive}
+                        onChange={(e) => setIsExclusive(e.target.checked)}
+                        className="rounded accent-[#E5B54F]"
+                      />
+                    </label>
+                  </div>
 
-                {isExclusive && (
-                  <div className="flex items-center justify-between gap-2 bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3 py-2 text-xs text-[#F7E7C1]">
-                    <span>Precio en monedas:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      value={priceCoins}
-                      onChange={(e) => setPriceCoins(Number(e.target.value) || 1)}
-                      className="w-24 bg-[#140B22] border border-[#E5B54F]/40 rounded-lg px-2 py-1 text-right text-[#E5B54F] font-bold"
+                  {isExclusive && (
+                    <div className="flex items-center justify-between gap-2 bg-white/10 border border-white/25 rounded-xl px-3 py-2 text-xs text-white">
+                      <span>Precio en monedas:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={priceCoins}
+                        onChange={(e) => setPriceCoins(Number(e.target.value) || 1)}
+                        className="w-24 bg-[#181124] border border-[#E5B54F]/50 rounded-lg px-2 py-1 text-right text-[#E5B54F] font-bold"
+                      />
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={2}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Descripción o mensaje (opcional)..."
+                    className="w-full bg-white/10 border border-white/25 rounded-xl px-3.5 py-2 text-xs text-white placeholder-white/60 outline-none resize-none"
+                  />
+                </>
+              )}
+
+              {(uploadStatus === 'processing' || uploadStatus === 'uploading' || uploadStatus === 'saving') && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-white">
+                    <span>
+                      {uploadStatus === 'processing'
+                        ? 'Aplicando filtros, efectos y música...'
+                        : uploadStatus === 'uploading'
+                        ? 'Subiendo contenido optimizado...'
+                        : 'Publicando en Kabaly...'}
+                    </span>
+                    <span className="text-[#E5B54F]">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#E9DFF5] via-[#79529D] to-[#E5B54F] transition-all duration-150"
+                      style={{ width: `${Math.max(8, uploadProgress)}%` }}
                     />
                   </div>
-                )}
-
-                <textarea
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Descripción o mensaje (opcional)..."
-                  className="w-full bg-[#0B0911] border border-[#E5B54F]/35 rounded-xl px-3.5 py-2 text-xs text-[#F7E7C1] placeholder-[#A09BAE] outline-none resize-none"
-                />
-              </>
-            )}
-
-            {(uploadStatus === 'uploading' || uploadStatus === 'saving') && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-[#F7E7C1]">
-                  <span>
-                    {uploadStatus === 'uploading'
-                      ? 'Subiendo archivo multimedia...'
-                      : 'Publicando en tu altar...'}
-                  </span>
-                  <span>{uploadProgress}%</span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#E9DFF5] via-[#79529D] to-[#D4B46A] transition-all duration-150"
-                    style={{ width: `${Math.max(6, uploadProgress)}%` }}
-                  />
+              )}
+
+              {publishSuccessToast && (
+                <div className="p-2.5 rounded-xl bg-emerald-900/90 border border-emerald-400/50 text-white text-xs font-bold text-center flex items-center justify-center gap-1.5">
+                  <span className="material-symbols-outlined text-base text-emerald-300">check_circle</span>
+                  <span>{publishSuccessToast}</span>
                 </div>
-              </div>
-            )}
+              )}
 
-            {publishSuccessToast && (
-              <div className="p-2.5 rounded-xl bg-emerald-950/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold text-center flex items-center justify-center gap-2">
-                <span className="material-symbols-outlined text-base text-emerald-300">check_circle</span>
-                <span>{publishSuccessToast}</span>
-              </div>
-            )}
+              <button
+                type="submit"
+                disabled={
+                  uploadStatus === 'processing' ||
+                  uploadStatus === 'uploading' ||
+                  uploadStatus === 'saving' ||
+                  uploadStatus === 'done'
+                }
+                className="w-full py-3 rounded-full bg-[#79529D] hover:bg-[#6a448c] border border-[#E5B54F]/60 text-white text-xs font-extrabold uppercase tracking-wider disabled:opacity-50"
+              >
+                {uploadStatus === 'processing'
+                  ? `Procesando ${uploadProgress}%...`
+                  : uploadStatus === 'uploading'
+                  ? `Subiendo ${uploadProgress}%...`
+                  : uploadStatus === 'saving'
+                  ? 'Publicando...'
+                  : uploadStatus === 'done'
+                  ? '¡Publicado ✦!'
+                  : studioMode === 'historia'
+                  ? 'Publicar Historia ✦'
+                  : 'Publicar Ahora ✦'}
+              </button>
+            </form>
+          )}
 
-            <button
-              type="submit"
-              disabled={uploadStatus === 'uploading' || uploadStatus === 'saving' || uploadStatus === 'done'}
-              className="gold-gradient-btn w-full py-3 rounded-full text-xs font-extrabold uppercase tracking-wider disabled:opacity-50"
-            >
-              {uploadStatus === 'uploading'
-                ? `Subiendo ${uploadProgress}%...`
-                : uploadStatus === 'saving'
-                ? 'Publicando...'
-                : uploadStatus === 'done'
-                ? '¡Publicado ✦!'
-                : studioMode === 'historia'
-                ? 'Publicar Historia ✦'
-                : 'Publicar Ahora ✦'}
-            </button>
-          </form>
-        )}
+          {/* BARRA INFERIOR: CAPTURA DE CÁMARA O BARRA DE HERRAMIENTAS DEL EDITOR */}
+          {!showEditor ? (
+            <>
+              {studioMode === 'live' ? (
+                <div className="bg-black/75 backdrop-blur-xl border border-[#E5B54F]/45 rounded-3xl p-4 text-center space-y-3">
+                  <p className="text-xs text-white font-semibold">
+                    Transmite en directo con tu cámara {facingMode === 'user' ? 'frontal (Selfie)' : 'trasera'} con encuadre natural.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera();
+                      onClose();
+                      onStartLive?.();
+                    }}
+                    className="w-full py-3 rounded-full bg-[#79529D] border border-[#E5B54F] text-white text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
+                    <span>Iniciar Directo EN VIVO</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-8">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex flex-col items-center gap-1 text-white"
+                  >
+                    <div className="w-11 h-11 rounded-2xl bg-black/70 border border-white/25 flex items-center justify-center">
+                      <span className="material-symbols-outlined text-xl text-white">photo_library</span>
+                    </div>
+                    <span className="text-[10px] font-bold">Galería</span>
+                  </button>
+
+                  {studioMode === 'foto' ? (
+                    <button
+                      type="button"
+                      onClick={handleCapturePhoto}
+                      className="w-20 h-20 rounded-full border-4 border-white p-1 flex items-center justify-center active:scale-90 transition-transform shadow-2xl"
+                      title="Hacer Foto"
+                    >
+                      <span className="w-full h-full rounded-full bg-white block" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleToggleRecording}
+                      className={`w-20 h-20 rounded-full border-4 p-1.5 flex items-center justify-center active:scale-90 transition-all shadow-2xl ${
+                        isRecording ? 'border-red-500' : 'border-white'
+                      }`}
+                      title={isRecording ? 'Detener grabación' : 'Grabar vídeo'}
+                    >
+                      <span
+                        className={`block transition-all ${
+                          isRecording ? 'w-8 h-8 rounded-lg bg-red-500' : 'w-full h-full rounded-full bg-red-500'
+                        }`}
+                      />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => (studioMode === 'historia' ? handleCapturePhoto() : setShowMusicDrawer(true))}
+                    className="flex flex-col items-center gap-1 text-white"
+                  >
+                    <div className="w-11 h-11 rounded-2xl bg-black/70 border border-white/25 flex items-center justify-center">
+                      <span className="material-symbols-outlined text-xl text-[#E5B54F]">
+                        {studioMode === 'historia' ? 'photo_camera' : 'music_note'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-bold">
+                      {studioMode === 'historia' ? 'Foto' : 'Música'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* Selector de modo: Historia / Reels / Foto / Live */}
+              <div className="flex items-center justify-center gap-4 pt-1">
+                {(
+                  [
+                    { id: 'historia', label: 'HISTORIA' },
+                    { id: 'reels', label: 'REELS' },
+                    { id: 'foto', label: 'FOTO' },
+                    { id: 'live', label: 'LIVE' },
+                  ] as { id: StudioMode; label: string }[]
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStudioMode(tab.id)}
+                    className={`text-xs font-extrabold tracking-wider pb-1 border-b-2 transition-all ${
+                      studioMode === tab.id
+                        ? 'text-[#E5B54F] border-[#E5B54F]'
+                        : 'text-white/75 border-transparent hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            /* BARRA DE HERRAMIENTAS DEL EDITOR A PANTALLA COMPLETA */
+            <div className="flex items-center justify-around gap-1 pt-1 overflow-x-auto">
+              {(
+                [
+                  { id: 'filters', icon: 'auto_fix_high', label: 'Filtros' },
+                  { id: 'effects', icon: 'flare', label: 'Efectos' },
+                  { id: 'music', icon: 'music_note', label: 'Música' },
+                  ...(mediaType === 'video' ? [{ id: 'clips', icon: 'content_cut', label: 'Clips' }] : []),
+                  { id: 'text', icon: 'title', label: 'Texto' },
+                  { id: 'framing', icon: 'crop', label: 'Encuadre' },
+                ] as { id: string; icon: string; label: string }[]
+              ).map((tool) => {
+                const active = activeEditorPanel === tool.id || (tool.id === 'music' && Boolean(selectedTrack));
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => {
+                      if (tool.id === 'music') {
+                        setShowMusicDrawer(true);
+                      } else {
+                        setActiveEditorPanel((p) => (p === tool.id ? 'none' : (tool.id as EditorPanel)));
+                      }
+                    }}
+                    className={`flex flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl transition-colors ${
+                      active ? 'bg-[#79529D] text-white' : 'text-white/90 hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-lg text-[#E5B54F]">{tool.icon}</span>
+                    <span className="text-[10px] font-bold whitespace-nowrap">{tool.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
+      {/* BIBLIOTECA MUSICAL REAL DE KABALY */}
+      <MusicLibraryDrawer
+        isOpen={showMusicDrawer}
+        selectedTrackId={selectedTrack?.id || null}
+        musicVolume={musicVolume}
+        originalVolume={originalVolume}
+        musicStartSec={musicStartSec}
+        onSelectTrack={(t) => setSelectedTrack(t)}
+        onChangeMusicVolume={setMusicVolume}
+        onChangeOriginalVolume={setOriginalVolume}
+        onChangeMusicStartSec={setMusicStartSec}
+        onClose={() => setShowMusicDrawer(false)}
+      />
+
+      {/* EDITOR AVANZADO DE DIBUJO/RECORTE PARA FOTOS */}
       {showFabricEditor && previewUrls.length > 0 && (
         <FabricPhotoEditor
           imageUrl={previewUrls[0]}

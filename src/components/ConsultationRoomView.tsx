@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Consultation, User, TarotistaProfile, ConsultationMessage } from '../types';
+import { realtimeClient } from '../services/realtimeClient';
 
 interface ConsultationRoomViewProps {
   consultation: Consultation;
@@ -134,12 +135,11 @@ export const ConsultationRoomView: React.FC<ConsultationRoomViewProps> = ({
         });
     }
 
-    // Escuchar señales WebRTC entrantes por SSE
-    const es = new EventSource('/api/realtime/stream');
-    es.addEventListener('webrtc_signal', async (e: any) => {
+    // Escuchar señales WebRTC entrantes vía cliente unificado (Ably / SSE)
+    const userChannel = currentUser?.id ? `kabaly:user:${currentUser.id}` : 'kabaly:global';
+    const unsubSignal = realtimeClient.subscribe(userChannel, 'webrtc_signal', async (payload: any) => {
       try {
-        const payload = JSON.parse(e.data);
-        if (payload.consultationId !== consultation.id) return;
+        if (!payload || payload.consultationId !== consultation.id) return;
 
         if (payload.signalType === 'offer') {
           await pc.setRemoteDescription(new RTCSessionDescription(payload.signalData));
@@ -167,7 +167,7 @@ export const ConsultationRoomView: React.FC<ConsultationRoomViewProps> = ({
 
     return () => {
       isMounted = false;
-      es.close();
+      unsubSignal();
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
       }

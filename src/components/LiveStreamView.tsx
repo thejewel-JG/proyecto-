@@ -6,6 +6,7 @@ import { useFollow } from '../context/FollowContext';
 import { PixiCosmicOverlay } from './PixiCosmicOverlay';
 import { LottieGiftPlayer } from './LottieGiftPlayer';
 import { playLiveStartBell, playMysticChime, playLikePop } from '../utils/soundEffects';
+import { realtimeClient } from '../services/realtimeClient';
 
 const LIVE_ARCANA_DECK = [
   { name: 'XVII · La Estrella', meaning: 'Renovación espiritual, fe, sanación y bendición astral en tu camino ✨' },
@@ -381,18 +382,18 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
           });
         });
 
-        // Si somos el emisor, publicar cámara y micrófono en LiveKit WebRTC
+        // Si somos el emisor, publicar cámara y micrófono en LiveKit WebRTC sin detener la vista previa local
         if (asHost && data.isHost) {
           const localMedia = localStreamRef.current;
           if (localMedia) {
             for (const track of localMedia.getVideoTracks()) {
               await room.localParticipant
-                .publishTrack(track, { source: Track.Source.Camera })
+                .publishTrack(track.clone(), { source: Track.Source.Camera })
                 .catch(() => {});
             }
             for (const track of localMedia.getAudioTracks()) {
               await room.localParticipant
-                .publishTrack(track, { source: Track.Source.Microphone })
+                .publishTrack(track.clone(), { source: Track.Source.Microphone })
                 .catch(() => {});
             }
           } else {
@@ -599,96 +600,87 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     }
   };
 
-  // Escuchar chat en vivo y cartas reveladas vía SSE
+  // Escuchar chat en vivo, Auras, likes, cartas y cierre vía Ably (`kabaly:live:<streamId>`)
   useEffect(() => {
     if (!currentStream?.id) return;
-    const es = new EventSource('/api/realtime/stream');
+    const streamId = currentStream.id;
 
-    es.addEventListener('live_stream_chat', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId === currentStream.id && data.message) {
-          setChatMessages((prev) => {
-            if (prev.some((m) => m.id === data.message.id)) return prev;
-            return [...prev, data.message];
-          });
-        }
-      } catch {}
+    const unsubChat = realtimeClient.subscribeLive(streamId, 'live_stream_chat', (data: any) => {
+      if (data?.streamId === streamId && data.message) {
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === data.message.id)) return prev;
+          return [...prev, data.message];
+        });
+      }
     });
 
-    es.addEventListener('live_stream_card', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId === currentStream.id) {
-          setActiveDrawnCard({
-            cardName: data.cardName,
-            cardMeaning: data.cardMeaning,
-            hostName: data.hostName,
-          });
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: `card_${data.id || Date.now()}`,
-              channelId: currentStream.id,
-              senderId: data.hostId || 'host',
-              senderName: data.hostName || currentStream.tarotistaName,
-              senderAvatar: currentStream.tarotistaAvatar,
-              senderRole: 'tarotista',
-              text: `🎴 Ha revelado la carta: ${data.cardName} — "${data.cardMeaning}"`,
-              timestamp: data.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isGift: true,
-              giftIcon: 'style',
-            },
-          ]);
-          setTimeout(() => setActiveDrawnCard(null), 8500);
-        }
-      } catch {}
+    const unsubCard = realtimeClient.subscribeLive(streamId, 'live_stream_card', (data: any) => {
+      if (data?.streamId === streamId) {
+        setActiveDrawnCard({
+          cardName: data.cardName,
+          cardMeaning: data.cardMeaning,
+          hostName: data.hostName,
+        });
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `card_${data.id || Date.now()}`,
+            channelId: streamId,
+            senderId: data.hostId || 'host',
+            senderName: data.hostName || currentStream.tarotistaName,
+            senderAvatar: currentStream.tarotistaAvatar,
+            senderRole: 'tarotista',
+            text: `🎴 Ha revelado la carta: ${data.cardName} — "${data.cardMeaning}"`,
+            timestamp: data.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isGift: true,
+            giftIcon: 'style',
+          },
+        ]);
+        setTimeout(() => setActiveDrawnCard(null), 8500);
+      }
     });
 
-    es.addEventListener('live_stream_ended', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId === currentStream.id && !isBroadcasting) {
-          disconnectLiveKit();
-          setStreamEndedNotice('La retransmisión en directo ha finalizado.');
-        }
-      } catch {}
+    const unsubEnd = realtimeClient.subscribeLive(streamId, 'live_stream_ended', (data: any) => {
+      if (data?.streamId === streamId && !isBroadcasting) {
+        disconnectLiveKit();
+        setStreamEndedNotice('La retransmisión en directo ha finalizado.');
+      }
     });
 
-    es.addEventListener('live_stream_aura', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId === currentStream.id) {
-          if (data.batchId && sentBatchIdsRef.current.has(data.batchId)) {
-            return;
-          }
-          if (typeof data.totalAuraCount === 'number') {
-            setAuraTotalCount((prev) => Math.max(prev, data.totalAuraCount));
-          }
-          if (data.senderId !== currentUser?.id) {
-            spawnAuraParticle(
-              window.innerWidth * (0.45 + Math.random() * 0.35),
-              window.innerHeight * 0.65,
-              Number(data.delta || 1) >= 10 ? 20 : 5
-            );
-          }
+    const unsubAura = realtimeClient.subscribeLive(streamId, 'live_stream_aura', (data: any) => {
+      if (data?.streamId === streamId) {
+        if (data.batchId && sentBatchIdsRef.current.has(data.batchId)) {
+          return;
         }
-      } catch {}
+        if (typeof data.totalAuraCount === 'number') {
+          setAuraTotalCount((prev) => Math.max(prev, data.totalAuraCount));
+        }
+        if (data.senderId !== currentUser?.id) {
+          spawnAuraParticle(
+            window.innerWidth * (0.45 + Math.random() * 0.35),
+            window.innerHeight * 0.65,
+            Number(data.delta || 1) >= 10 ? 20 : 5
+          );
+        }
+      }
     });
 
-    es.addEventListener('live_stream_like', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId === currentStream.id && typeof data.totalLikes === 'number') {
-          setStreamLikesCount(data.totalLikes);
-          if (data.userId === currentUser?.id) {
-            setHasLikedStream(Boolean(data.liked));
-          }
+    const unsubLike = realtimeClient.subscribeLive(streamId, 'live_stream_like', (data: any) => {
+      if (data?.streamId === streamId && typeof data.totalLikes === 'number') {
+        setStreamLikesCount(data.totalLikes);
+        if (data.userId === currentUser?.id) {
+          setHasLikedStream(Boolean(data.liked));
         }
-      } catch {}
+      }
     });
 
-    return () => es.close();
+    return () => {
+      unsubChat();
+      unsubCard();
+      unsubEnd();
+      unsubAura();
+      unsubLike();
+    };
   }, [currentStream?.id, isBroadcasting, disconnectLiveKit, currentUser?.id, spawnAuraParticle]);
 
   const startCameraPreview = async (preferredDeviceId?: string) => {
@@ -707,7 +699,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       const targetDeviceId = preferredDeviceId ?? selectedDeviceId;
       const videoConstraint: any = targetDeviceId
         ? { deviceId: { exact: targetDeviceId } }
-        : { facingMode: { ideal: 'user' }, width: { ideal: 720 }, height: { ideal: 1280 } };
+        : { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } };
 
       let media: MediaStream | null = null;
 
@@ -739,6 +731,17 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
 
       if (!media) {
         throw new Error('No se pudo obtener señal de vídeo.');
+      }
+
+      // Restablecer zoom de hardware al mínimo natural (1.0x) si el dispositivo lo soporta
+      const vTrack = media.getVideoTracks()[0];
+      if (vTrack && typeof vTrack.getCapabilities === 'function') {
+        try {
+          const caps: any = vTrack.getCapabilities();
+          if (caps?.zoom && typeof caps.zoom.min === 'number') {
+            await vTrack.applyConstraints({ advanced: [{ zoom: Math.max(1, caps.zoom.min) } as any] }).catch(() => {});
+          }
+        } catch {}
       }
 
       localStreamRef.current = media;
@@ -1038,7 +1041,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   const activeAuraCss = AURA_FILTERS.find((a) => a.id === auraFilter)?.css || '';
 
   const goLiveStudioModal = showGoLiveModal ? (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in">
+    <div className="story-viewer-root fixed inset-0 z-[90] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in">
       <div className="bg-[#140B22] border-2 border-[#E5B54F] rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-[0_15px_55px_rgba(0,0,0,0.9)] space-y-4">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2">
@@ -1216,10 +1219,27 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     </div>
   ) : null;
 
+  const profile = currentStream
+    ? tarotistaProfiles.find((p) => p.id === currentStream.tarotistaId || p.userId === currentStream.tarotistaId)
+    : undefined;
+  const hostFollowTargetId = currentStream ? profile?.userId || currentStream.tarotistaId : '';
+  const isOwnStream =
+    isBroadcasting ||
+    (Boolean(currentStream && currentUser && currentUser.id !== 'anon') &&
+      (hostFollowTargetId === currentUser.id || currentStream?.tarotistaId === currentUser.id));
+  const isFollowingHost = hostFollowTargetId ? isFollowing(hostFollowTargetId) : false;
+  const isFollowCheckLoading = hostFollowTargetId ? isLoadingFollow(hostFollowTargetId) : false;
+
+  useEffect(() => {
+    if (hostFollowTargetId && !isOwnStream && currentUser && currentUser.id !== 'anon') {
+      ensureRelationship(hostFollowTargetId);
+    }
+  }, [hostFollowTargetId, isOwnStream, currentUser?.id, ensureRelationship]);
+
   if (!currentStream) {
     return (
       <>
-        <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col items-center justify-center p-6 text-center safe-area-pt safe-area-pb">
+        <div className="story-viewer-root fixed inset-0 z-50 w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col items-center justify-center p-6 text-center safe-area-pt safe-area-pb">
           {onClose && (
             <button
               type="button"
@@ -1232,8 +1252,8 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
           )}
           <div className="flex flex-col items-center gap-3">
             <span className="material-symbols-outlined text-5xl text-[#D4AF37]">videocam_off</span>
-            <p className="text-base text-[#F7E7C1] font-cinzel font-bold">No hay directos activos en este momento</p>
-            <p className="text-xs text-[#A09BAE] max-w-xs">
+            <p className="text-base text-white font-cinzel font-bold">No hay directos activos en este momento</p>
+            <p className="text-xs text-white/75 max-w-xs">
               Sé la primera persona en iniciar una transmisión en directo con tu cámara en KABALY LIVE.
             </p>
             <button
@@ -1255,21 +1275,6 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
       </>
     );
   }
-
-  const profile = tarotistaProfiles.find(p => p.id === currentStream.tarotistaId || p.userId === currentStream.tarotistaId);
-  const hostFollowTargetId = profile?.userId || currentStream.tarotistaId;
-  const isOwnStream =
-    isBroadcasting ||
-    (Boolean(currentUser && currentUser.id !== 'anon') &&
-      (hostFollowTargetId === currentUser.id || currentStream.tarotistaId === currentUser.id));
-  const isFollowingHost = isFollowing(hostFollowTargetId);
-  const isFollowCheckLoading = isLoadingFollow(hostFollowTargetId);
-
-  useEffect(() => {
-    if (hostFollowTargetId && !isOwnStream && currentUser && currentUser.id !== 'anon') {
-      ensureRelationship(hostFollowTargetId);
-    }
-  }, [hostFollowTargetId, isOwnStream, currentUser?.id, ensureRelationship]);
   const queueUsers = currentStream.queueUsers || [];
   const isInQueue = queueUsers.some(q => q.id === currentUser.id);
   const userQueueIndex = queueUsers.findIndex(q => q.id === currentUser.id);
@@ -1410,7 +1415,7 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     (currentUser.role === 'tarotista' && profile?.userId === currentUser.id);
 
   return (
-    <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col justify-between select-none">
+    <div className="story-viewer-root fixed inset-0 z-[80] w-full h-[100dvh] bg-[#0B0911] overflow-hidden flex flex-col justify-between select-none">
       {/* Main 100% Full-Screen Immersive Video Background with Continuous Tap-Tap Aura */}
       <div
         onPointerUp={handleStageTap}

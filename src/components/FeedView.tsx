@@ -9,6 +9,8 @@ import { SmartVideoPlayer } from './SmartVideoPlayer';
 import { playLikePop } from '../utils/soundEffects';
 import { LiveAvatar } from './LiveAvatar';
 import { useFollow } from '../context/FollowContext';
+import { optimizeImageUrl, optimizeVideoUrl, getVideoPosterUrl } from '../utils/mediaOptimize';
+import { realtimeClient } from '../services/realtimeClient';
 
 interface FeedViewProps {
   videos?: Video[];
@@ -119,26 +121,23 @@ export const FeedView: React.FC<FeedViewProps> = ({
     fetchPosts();
   }, [fetchStories, fetchPosts]);
 
-  // Sincronización en tiempo real de historias (sin recargar la aplicación)
+  // Sincronización en tiempo real de historias y publicaciones vía Ably (`kabaly:global`)
   useEffect(() => {
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource('/api/realtime/stream');
-      const handleStoryEvent = () => {
-        fetchStories();
-      };
-      es.addEventListener('story_created', handleStoryEvent);
-      es.addEventListener('story_deleted', handleStoryEvent);
-      es.addEventListener('story_liked', handleStoryEvent);
-    } catch {
-      // Fallback silencioso si el navegador bloquea SSE
-    }
+    const handleStoryEvent = () => fetchStories();
+    const handlePostEvent = () => fetchPosts();
+    const unsub1 = realtimeClient.subscribeGlobal('story_created', handleStoryEvent);
+    const unsub2 = realtimeClient.subscribeGlobal('story_deleted', handleStoryEvent);
+    const unsub3 = realtimeClient.subscribeGlobal('story_liked', handleStoryEvent);
+    const unsub4 = realtimeClient.subscribeGlobal('post_created', handlePostEvent);
+    const unsub5 = realtimeClient.subscribeGlobal('post_liked', handlePostEvent);
     return () => {
-      try {
-        es?.close();
-      } catch {}
+      unsub1();
+      unsub2();
+      unsub3();
+      unsub4();
+      unsub5();
     };
-  }, [fetchStories]);
+  }, [fetchStories, fetchPosts]);
 
   const toggleFavorite = (tarId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -369,8 +368,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
               <video
                 ref={videoRef}
                 key={currentVideo.id}
-                src={currentVideo.videoUrl}
-                poster={currentVideo.thumbnailUrl}
+                src={optimizeVideoUrl(currentVideo.videoUrl)}
+                poster={optimizeImageUrl(currentVideo.thumbnailUrl, { width: 720 }) || getVideoPosterUrl(currentVideo.videoUrl)}
+                preload="metadata"
                 autoPlay
                 loop
                 muted={isMuted}
@@ -379,8 +379,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
               />
             ) : (
               <img
-                src={currentVideo.thumbnailUrl || currentVideo.videoUrl}
+                src={optimizeImageUrl(currentVideo.thumbnailUrl || currentVideo.videoUrl, { width: 1080 })}
                 alt={currentVideo.title}
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             )}
@@ -894,16 +895,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
               >
                 {post.mediaType === 'video' ? (
                   <SmartVideoPlayer
-                    src={post.videoUrl}
-                    poster={post.thumbnailUrl}
+                    src={optimizeVideoUrl(post.videoUrl)}
+                    poster={optimizeImageUrl(post.thumbnailUrl, { width: 720 }) || getVideoPosterUrl(post.videoUrl)}
                     controls
                     playsInline
                     className="w-full h-full object-cover"
                   />
                 ) : (
                   <img
-                    src={post.thumbnailUrl || post.videoUrl}
+                    src={optimizeImageUrl(post.thumbnailUrl || post.videoUrl, { width: 1080 })}
                     alt={post.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 )}

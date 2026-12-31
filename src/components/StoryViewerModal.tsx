@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Story, StoryGroup, User } from '../types';
 import { StoryViewersModal } from './StoryViewersModal';
+import { optimizeImageUrl, optimizeVideoUrl, getVideoPosterUrl } from '../utils/mediaOptimize';
 
 interface StoryViewerModalProps {
   isOpen: boolean;
@@ -522,8 +523,9 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
           ) : currentStory.mediaType === 'image' ? (
             <img
               key={`${currentStory.id}-${mediaRetryKey}`}
-              src={currentStory.mediaUrl}
+              src={optimizeImageUrl(currentStory.mediaUrl, { width: 1080 })}
               alt={currentStory.caption || 'Historia'}
+              decoding="async"
               onLoad={() => setIsMediaLoading(false)}
               onError={() => {
                 setIsMediaLoading(false);
@@ -535,7 +537,9 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
             <video
               key={`${currentStory.id}-${mediaRetryKey}`}
               ref={videoRef}
-              src={currentStory.mediaUrl}
+              src={optimizeVideoUrl(currentStory.mediaUrl)}
+              poster={getVideoPosterUrl(currentStory.mediaUrl)}
+              preload="auto"
               autoPlay
               playsInline
               muted={isVideoMuted}

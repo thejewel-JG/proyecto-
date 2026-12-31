@@ -471,7 +471,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     const formData = new FormData();
     formData.append('file', file);
     try {
-      const res = await fetch('/api/upload', {
+      const res = await fetch('/api/upload?category=avatars', {
         method: 'POST',
         body: formData,
       });

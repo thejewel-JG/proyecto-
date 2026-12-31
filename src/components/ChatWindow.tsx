@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Conversation, PrivateChatMessage, User } from '../types';
 import { ReportMessageModal } from './ReportMessageModal';
+import { realtimeClient } from '../services/realtimeClient';
 
 interface ChatWindowProps {
   conversation: Conversation;
@@ -158,61 +159,49 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     loadInitialMessages();
   }, [loadInitialMessages]);
 
-  // Conexión en Tiempo Real (SSE) para entrega instantánea, indicador de escritura y doble check
+  // Conexión unificada en Tiempo Real (Ably `kabaly:user:*` / `kabaly:chat:*` con fallback SSE)
   useEffect(() => {
-    const es = new EventSource('/api/realtime/stream');
+    realtimeClient.refreshAuth(currentUser.id);
+    const channel = `kabaly:user:${currentUser.id}`;
 
-    es.addEventListener('new_message', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.conversationId === conversation.id && data.message) {
-          setIsOtherTyping(false);
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === data.message.id)) return prev;
-            return [...prev, data.message];
-          });
-          setTimeout(() => {
-            if (messagesContainerRef.current) {
-              messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
-            }
-          }, 40);
-          markAsRead();
-        }
-      } catch {
-        // silencioso
-      }
-    });
-
-    es.addEventListener('user_typing', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.conversationId === conversation.id && data.userId === otherUser.id) {
-          setIsOtherTyping(!!data.isTyping);
-          if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-          if (data.isTyping) {
-            typingTimeoutRef.current = setTimeout(() => setIsOtherTyping(false), 3500);
+    const unsubMsg = realtimeClient.subscribe(channel, 'new_message', (data: any) => {
+      if (data?.conversationId === conversation.id && data.message) {
+        setIsOtherTyping(false);
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === data.message.id)) return prev;
+          return [...prev, data.message];
+        });
+        setTimeout(() => {
+          if (messagesContainerRef.current) {
+            messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
           }
-        }
-      } catch {
-        // silencioso
+        }, 40);
+        markAsRead();
       }
     });
 
-    es.addEventListener('messages_read', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.conversationId === conversation.id) {
-          setMessages((prev) =>
-            prev.map((m) => (m.senderId === currentUser.id ? { ...m, isRead: true } : m))
-          );
+    const unsubTyping = realtimeClient.subscribe(channel, 'user_typing', (data: any) => {
+      if (data?.conversationId === conversation.id && data.userId === otherUser.id) {
+        setIsOtherTyping(!!data.isTyping);
+        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+        if (data.isTyping) {
+          typingTimeoutRef.current = setTimeout(() => setIsOtherTyping(false), 3500);
         }
-      } catch {
-        // silencioso
+      }
+    });
+
+    const unsubRead = realtimeClient.subscribe(channel, 'messages_read', (data: any) => {
+      if (data?.conversationId === conversation.id) {
+        setMessages((prev) =>
+          prev.map((m) => (m.senderId === currentUser.id ? { ...m, isRead: true } : m))
+        );
       }
     });
 
     return () => {
-      es.close();
+      unsubMsg();
+      unsubTyping();
+      unsubRead();
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     };
   }, [conversation.id, otherUser.id, currentUser.id, markAsRead]);
@@ -368,7 +357,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         try {
           const formData = new FormData();
           formData.append('file', audioBlob, `voice_${Date.now()}.webm`);
-          const upRes = await fetch('/api/upload', { method: 'POST', body: formData });
+          const upRes = await fetch('/api/upload?category=chat', { method: 'POST', body: formData });
           const upData = await upRes.json();
           if (upRes.ok && upData.url) {
             const voiceContent = `🎙️ Nota de Voz Astral: ${upData.url}`;

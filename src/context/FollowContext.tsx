@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { getSecureToken } from '../utils/nativeBridge';
+import { realtimeClient } from '../services/realtimeClient';
 
 interface FollowContextValue {
   followingMap: Record<string, boolean>;
@@ -89,23 +90,20 @@ export const FollowProvider: React.FC<{
     };
   }, [currentUserId]);
 
-  // Sincronización en tiempo real entre dispositivos/pestañas del mismo usuario
+  // Sincronización en tiempo real entre dispositivos/pestañas del mismo usuario vía Ably
   useEffect(() => {
     if (!currentUserId || currentUserId === 'anon') return;
-    const es = new EventSource('/api/realtime/stream');
-    es.addEventListener('follow_updated', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data?.targetUserId) {
-          setFollowingMap((prev) => ({ ...prev, [data.targetUserId]: Boolean(data.isFollowing) }));
-          if (typeof data.followersCount === 'number') {
-            setFollowersCountMap((prev) => ({ ...prev, [data.targetUserId]: data.followersCount }));
-          }
-          fetchedSetRef.current.add(data.targetUserId);
+    realtimeClient.refreshAuth(currentUserId);
+    const unsub = realtimeClient.subscribeUser(currentUserId, 'follow_updated', (data: any) => {
+      if (data?.targetUserId) {
+        setFollowingMap((prev) => ({ ...prev, [data.targetUserId]: Boolean(data.isFollowing) }));
+        if (typeof data.followersCount === 'number') {
+          setFollowersCountMap((prev) => ({ ...prev, [data.targetUserId]: data.followersCount }));
         }
-      } catch {}
+        fetchedSetRef.current.add(data.targetUserId);
+      }
     });
-    return () => es.close();
+    return () => unsub();
   }, [currentUserId]);
 
   const ensureRelationship = useCallback(

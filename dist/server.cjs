@@ -6926,76 +6926,265 @@ async function withdrawPost(params) {
   };
 }
 
-// src/services/storageService.ts
+// src/services/cloudinaryService.ts
 var import_fs3 = __toESM(require("fs"), 1);
 var import_crypto9 = __toESM(require("crypto"), 1);
-function parseCloudinaryConfig() {
-  if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET && process.env.CLOUDINARY_CLOUD_NAME !== "TU_CLOUD_NAME") {
-    return {
-      cloudName: process.env.CLOUDINARY_CLOUD_NAME.trim(),
-      apiKey: process.env.CLOUDINARY_API_KEY.trim(),
-      apiSecret: process.env.CLOUDINARY_API_SECRET.trim()
-    };
+var import_cloudinary = require("cloudinary");
+var CLOUDINARY_ROOT_FOLDER = "kabaly";
+var VALID_CATEGORIES = /* @__PURE__ */ new Set([
+  "avatars",
+  "posts",
+  "stories",
+  "reels",
+  "chat",
+  "thumbnails"
+]);
+function normalizeKabalyCategory(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "avatar" || val === "avatars" || val === "profile") return "avatars";
+  if (val === "story" || val === "stories" || val === "historia" || val === "historias") return "stories";
+  if (val === "reel" || val === "reels") return "reels";
+  if (val === "chat" || val === "message" || val === "messages" || val === "dm") return "chat";
+  if (val === "thumb" || val === "thumbnail" || val === "thumbnails") return "thumbnails";
+  if (VALID_CATEGORIES.has(val)) return val;
+  return "posts";
+}
+function getKabalyFolderPath(category) {
+  const safeCategory = normalizeKabalyCategory(category);
+  return `${CLOUDINARY_ROOT_FOLDER}/${safeCategory}`;
+}
+function getCloudinaryConfig() {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || "").trim();
+  const apiKey = (process.env.CLOUDINARY_API_KEY || "").trim();
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || "").trim();
+  if (cloudName && apiKey && apiSecret && cloudName !== "TU_CLOUD_NAME" && apiKey !== "TU_API_KEY" && apiSecret !== "TU_API_SECRET") {
+    return { cloudName, apiKey, apiSecret };
   }
-  const urlEnv = process.env.CLOUDINARY_URL;
-  if (urlEnv && urlEnv.startsWith("cloudinary://")) {
+  const urlEnv = (process.env.CLOUDINARY_URL || "").trim();
+  if (urlEnv.startsWith("cloudinary://")) {
     try {
       const parsed = new URL(urlEnv);
-      return {
-        cloudName: parsed.hostname,
-        apiKey: decodeURIComponent(parsed.username),
-        apiSecret: decodeURIComponent(parsed.password)
-      };
+      if (parsed.hostname && parsed.username && parsed.password) {
+        return {
+          cloudName: parsed.hostname,
+          apiKey: decodeURIComponent(parsed.username),
+          apiSecret: decodeURIComponent(parsed.password)
+        };
+      }
     } catch {
       return null;
     }
   }
   return null;
 }
-async function processUploadedMedia(localFilePath, localPublicPath, folder = "kabaly_media") {
-  const config = parseCloudinaryConfig();
-  if (!config) {
+function isCloudinaryConfigured() {
+  return getCloudinaryConfig() !== null;
+}
+function configureSdk(config) {
+  import_cloudinary.v2.config({
+    cloud_name: config.cloudName,
+    api_key: config.apiKey,
+    api_secret: config.apiSecret,
+    secure: true
+  });
+}
+function buildOptimizedDeliveryUrl(cloudName, publicId, resourceType, transformation, formatOverride) {
+  const encodedPublicId = publicId.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  const suffix = formatOverride ? `.${formatOverride}` : "";
+  return `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/${resourceType}/upload/${transformation}/${encodedPublicId}${suffix}`;
+}
+async function uploadFileToCloudinary(localFilePath, options) {
+  const config = getCloudinaryConfig();
+  if (!config) return null;
+  configureSdk(config);
+  const safeCategory = normalizeKabalyCategory(options.category);
+  const folder = getKabalyFolderPath(safeCategory);
+  const uniqueSuffix = `${Date.now()}_${import_crypto9.default.randomBytes(5).toString("hex")}`;
+  const publicId = `${folder}/${safeCategory}_${uniqueSuffix}`;
+  const resourceType = options.isVideo ? "video" : "image";
+  const stat = await import_fs3.default.promises.stat(localFilePath).catch(() => null);
+  const fileSize = stat?.size || 0;
+  const uploadOptions = {
+    public_id: publicId,
+    asset_folder: folder,
+    resource_type: resourceType,
+    overwrite: false,
+    unique_filename: false,
+    use_filename: false,
+    tags: ["kabaly", safeCategory, ...options.userId ? [`user_${options.userId.slice(0, 16)}`] : []]
+  };
+  if (resourceType === "image") {
+    uploadOptions.quality = "auto:good";
+    if (safeCategory === "avatars") {
+      uploadOptions.transformation = [
+        { width: 640, height: 640, crop: "limit", quality: "auto:good" }
+      ];
+    } else {
+      uploadOptions.transformation = [
+        { width: 1920, height: 1920, crop: "limit", quality: "auto:good" }
+      ];
+    }
+  }
+  let result;
+  if (resourceType === "video" && fileSize > 15 * 1024 * 1024) {
+    result = await new Promise((resolve, reject) => {
+      import_cloudinary.v2.uploader.upload_large(
+        localFilePath,
+        { ...uploadOptions, chunk_size: 6 * 1024 * 1024 },
+        (error, res) => {
+          if (error) reject(error);
+          else resolve(res);
+        }
+      );
+    });
+  } else {
+    result = await import_cloudinary.v2.uploader.upload(localFilePath, uploadOptions);
+  }
+  if (!result || !result.secure_url || !result.public_id) {
+    return null;
+  }
+  if (options.deleteLocalOnSuccess !== false) {
+    import_fs3.default.promises.unlink(localFilePath).catch(() => {
+    });
+  }
+  const finalPublicId = result.public_id;
+  const finalResourceType = result.resource_type === "video" ? "video" : "image";
+  if (finalResourceType === "video") {
+    const optimizedVideoUrl = buildOptimizedDeliveryUrl(
+      config.cloudName,
+      finalPublicId,
+      "video",
+      "f_auto,q_auto:good,vc_auto"
+    );
+    const thumbnailUrl2 = buildOptimizedDeliveryUrl(
+      config.cloudName,
+      finalPublicId,
+      "video",
+      "so_auto,w_720,c_limit,f_jpg,q_auto:good",
+      "jpg"
+    );
+    const blurPlaceholderUrl2 = buildOptimizedDeliveryUrl(
+      config.cloudName,
+      finalPublicId,
+      "video",
+      "so_auto,w_48,e_blur:600,f_jpg,q_auto:low",
+      "jpg"
+    );
+    const hlsUrl = buildOptimizedDeliveryUrl(
+      config.cloudName,
+      finalPublicId,
+      "video",
+      "sp_auto",
+      "m3u8"
+    );
+    return {
+      url: optimizedVideoUrl,
+      originalSecureUrl: result.secure_url,
+      thumbnailUrl: thumbnailUrl2,
+      blurPlaceholderUrl: blurPlaceholderUrl2,
+      hlsUrl,
+      publicId: finalPublicId,
+      resourceType: "video",
+      width: result.width,
+      height: result.height,
+      duration: result.duration,
+      bytes: result.bytes,
+      format: result.format,
+      folder
+    };
+  }
+  const imageTransform = safeCategory === "avatars" ? "w_512,h_512,c_fill,g_face,f_auto,q_auto:good,fl_progressive" : "w_1600,c_limit,f_auto,q_auto:good,fl_progressive";
+  const optimizedImageUrl = buildOptimizedDeliveryUrl(
+    config.cloudName,
+    finalPublicId,
+    "image",
+    imageTransform
+  );
+  const thumbnailUrl = buildOptimizedDeliveryUrl(
+    config.cloudName,
+    finalPublicId,
+    "image",
+    "w_480,h_480,c_limit,f_auto,q_auto:good,fl_progressive"
+  );
+  const blurPlaceholderUrl = buildOptimizedDeliveryUrl(
+    config.cloudName,
+    finalPublicId,
+    "image",
+    "w_40,e_blur:600,f_auto,q_auto:low"
+  );
+  return {
+    url: optimizedImageUrl,
+    originalSecureUrl: result.secure_url,
+    thumbnailUrl,
+    blurPlaceholderUrl,
+    publicId: finalPublicId,
+    resourceType: "image",
+    width: result.width,
+    height: result.height,
+    bytes: result.bytes,
+    format: result.format,
+    folder
+  };
+}
+function generateSignedUploadParams(options) {
+  const config = getCloudinaryConfig();
+  if (!config) return null;
+  configureSdk(config);
+  const safeCategory = normalizeKabalyCategory(options.category);
+  const folder = getKabalyFolderPath(safeCategory);
+  const timestamp = Math.floor(Date.now() / 1e3);
+  const uniqueSuffix = `${Date.now()}_${import_crypto9.default.randomBytes(5).toString("hex")}`;
+  const publicId = `${folder}/${safeCategory}_${uniqueSuffix}`;
+  const resourceType = options.resourceType || "auto";
+  const paramsToSign = {
+    asset_folder: folder,
+    folder,
+    public_id: publicId,
+    timestamp
+  };
+  const signature = import_cloudinary.v2.utils.api_sign_request(paramsToSign, config.apiSecret);
+  return {
+    cloudName: config.cloudName,
+    apiKey: config.apiKey,
+    timestamp,
+    signature,
+    folder,
+    assetFolder: folder,
+    publicId,
+    resourceType,
+    uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/${resourceType}/upload`
+  };
+}
+
+// src/services/storageService.ts
+async function processUploadedMedia(localFilePath, localPublicPath, categoryOrFolder = "posts", options) {
+  if (!isCloudinaryConfigured()) {
     return {
       url: localPublicPath,
       provider: "local"
     };
   }
+  const category = normalizeKabalyCategory(categoryOrFolder);
   try {
-    const timestamp = Math.floor(Date.now() / 1e3).toString();
-    const paramsToSign = `folder=${folder}&timestamp=${timestamp}${config.apiSecret}`;
-    const signature = import_crypto9.default.createHash("sha1").update(paramsToSign).digest("hex");
-    const fileBuffer = await import_fs3.default.promises.readFile(localFilePath);
-    const base64Data = `data:application/octet-stream;base64,${fileBuffer.toString("base64")}`;
-    const formBody = new URLSearchParams();
-    formBody.append("file", base64Data);
-    formBody.append("api_key", config.apiKey);
-    formBody.append("timestamp", timestamp);
-    formBody.append("folder", folder);
-    formBody.append("signature", signature);
-    const response = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/auto/upload`,
-      {
-        method: "POST",
-        body: formBody
-      }
-    );
-    if (!response.ok) {
-      const errText = await response.text();
-      console.warn("[StorageService] Fallo en subida a Cloudinary, usando copia local:", errText);
-      return { url: localPublicPath, provider: "local" };
-    }
-    const result = await response.json();
-    if (result && result.secure_url) {
-      import_fs3.default.promises.unlink(localFilePath).catch(() => {
-      });
+    const cloudResult = await uploadFileToCloudinary(localFilePath, {
+      category,
+      isVideo: options?.isVideo,
+      userId: options?.userId,
+      deleteLocalOnSuccess: options?.deleteLocalOnSuccess ?? true
+    });
+    if (cloudResult && cloudResult.url) {
       return {
-        url: result.secure_url,
+        url: cloudResult.url,
+        thumbnailUrl: cloudResult.thumbnailUrl,
+        blurPlaceholderUrl: cloudResult.blurPlaceholderUrl,
+        hlsUrl: cloudResult.hlsUrl,
         provider: "cloudinary",
-        publicId: result.public_id
+        publicId: cloudResult.publicId,
+        folder: cloudResult.folder
       };
     }
   } catch (err) {
-    console.warn("[StorageService] Error conectando con Cloudinary, usando almacenamiento local:", err.message);
+    console.warn("[StorageService] Error subiendo a Cloudinary, usando copia local persistente:", err.message);
   }
   return {
     url: localPublicPath,
@@ -7114,6 +7303,108 @@ async function extractVideoThumbnailWithFfmpeg(videoPath, videoFilename) {
   return {};
 }
 
+// src/services/ablyService.ts
+var import_ably = __toESM(require("ably"), 1);
+var ABLY_CHANNEL_PREFIX = "kabaly:";
+var restClient = null;
+var cachedApiKey = null;
+function getAblyApiKey() {
+  const key = (process.env.ABLY_API_KEY || "").trim();
+  if (!key || key === "TU_ABLY_API_KEY" || !key.includes(":")) {
+    return null;
+  }
+  return key;
+}
+function isAblyConfigured() {
+  return getAblyApiKey() !== null;
+}
+function getAblyRest() {
+  const key = getAblyApiKey();
+  if (!key) return null;
+  if (!restClient || cachedApiKey !== key) {
+    cachedApiKey = key;
+    restClient = new import_ably.default.Rest({ key });
+  }
+  return restClient;
+}
+function getGlobalChannelName() {
+  return `${ABLY_CHANNEL_PREFIX}global`;
+}
+function getUserChannelName(userId) {
+  return `${ABLY_CHANNEL_PREFIX}user:${userId}`;
+}
+function getLiveChannelName(streamId) {
+  return `${ABLY_CHANNEL_PREFIX}live:${streamId}`;
+}
+function getChatChannelName(conversationId) {
+  return `${ABLY_CHANNEL_PREFIX}chat:${conversationId}`;
+}
+async function createAblyTokenRequest(options) {
+  const client = getAblyRest();
+  if (!client) return null;
+  const ttl = options.ttlMs ?? 60 * 60 * 1e3;
+  if (!options.userId) {
+    const guestId = `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const guestCapability = {
+      [getGlobalChannelName()]: ["subscribe"],
+      [`${ABLY_CHANNEL_PREFIX}live:*`]: ["subscribe", "presence"]
+    };
+    return await client.auth.createTokenRequest({
+      clientId: guestId,
+      ttl,
+      capability: JSON.stringify(guestCapability)
+    });
+  }
+  const userId = String(options.userId).trim();
+  const capability = {
+    [getGlobalChannelName()]: ["subscribe", "presence"],
+    [getUserChannelName(userId)]: ["subscribe", "presence", "history"],
+    [`${ABLY_CHANNEL_PREFIX}live:*`]: ["subscribe", "presence", "history"]
+  };
+  const convIds = Array.isArray(options.authorizedConversationIds) ? options.authorizedConversationIds.slice(0, 120) : [];
+  for (const convId of convIds) {
+    if (convId && typeof convId === "string") {
+      capability[getChatChannelName(convId)] = ["subscribe", "publish", "presence", "history"];
+    }
+  }
+  return await client.auth.createTokenRequest({
+    clientId: userId,
+    ttl,
+    capability: JSON.stringify(capability)
+  });
+}
+async function publishAblyEvent(channelName, eventName, data) {
+  if (!channelName.startsWith(ABLY_CHANNEL_PREFIX)) {
+    console.warn("[Ably Security] Bloqueada publicaci\xF3n fuera de kabaly:* ->", channelName);
+    return false;
+  }
+  const client = getAblyRest();
+  if (!client) return false;
+  try {
+    const channel = client.channels.get(channelName);
+    await channel.publish(eventName, data);
+    return true;
+  } catch (err) {
+    console.warn(`[Ably Publish Warning] ${channelName}/${eventName}:`, err?.message || err);
+    return false;
+  }
+}
+async function publishToGlobal(eventName, data) {
+  return publishAblyEvent(getGlobalChannelName(), eventName, data);
+}
+async function publishToUser(userId, eventName, data) {
+  if (!userId || userId === "guest") return false;
+  return publishAblyEvent(getUserChannelName(userId), eventName, data);
+}
+async function publishToLive(streamId, eventName, data) {
+  if (!streamId) return false;
+  return publishAblyEvent(getLiveChannelName(streamId), eventName, data);
+}
+async function publishToChat(conversationId, eventName, data) {
+  if (!conversationId) return false;
+  return publishAblyEvent(getChatChannelName(conversationId), eventName, data);
+}
+
 // src/services/realtimeService.ts
 var RealtimeHub = class {
   constructor() {
@@ -7126,30 +7417,50 @@ var RealtimeHub = class {
     this.clients.delete(connectionId);
   }
   emitToUser(userId, event, data) {
-    const payload = `event: ${event}
+    if (isAblyConfigured()) {
+      publishToUser(userId, event, data).catch(() => {
+      });
+      if (data?.conversationId && (event === "new_message" || event === "typing" || event === "messages_read")) {
+        publishToChat(String(data.conversationId), event, data).catch(() => {
+        });
+      }
+    }
+    if (this.clients.size > 0) {
+      const payload = `event: ${event}
 data: ${JSON.stringify(data)}
 
 `;
-    for (const client of this.clients.values()) {
-      if (client.userId === userId) {
-        try {
-          client.res.write(payload);
-        } catch {
-          this.clients.delete(client.id);
+      for (const client of this.clients.values()) {
+        if (client.userId === userId) {
+          try {
+            client.res.write(payload);
+          } catch {
+            this.clients.delete(client.id);
+          }
         }
       }
     }
   }
   broadcast(event, data) {
-    const payload = `event: ${event}
+    if (isAblyConfigured()) {
+      publishToGlobal(event, data).catch(() => {
+      });
+      if (data?.streamId) {
+        publishToLive(String(data.streamId), event, data).catch(() => {
+        });
+      }
+    }
+    if (this.clients.size > 0) {
+      const payload = `event: ${event}
 data: ${JSON.stringify(data)}
 
 `;
-    for (const client of this.clients.values()) {
-      try {
-        client.res.write(payload);
-      } catch {
-        this.clients.delete(client.id);
+      for (const client of this.clients.values()) {
+        try {
+          client.res.write(payload);
+        } catch {
+          this.clients.delete(client.id);
+        }
       }
     }
   }
@@ -8263,6 +8574,38 @@ async function createServerApp() {
       res.status(500).json({ error: "Error al actualizar el perfil." });
     }
   });
+  app.get("/api/media/status", (_req, res) => {
+    res.json({
+      cloudinaryConfigured: isCloudinaryConfigured(),
+      rootFolder: CLOUDINARY_ROOT_FOLDER,
+      subfolders: [
+        `${CLOUDINARY_ROOT_FOLDER}/avatars`,
+        `${CLOUDINARY_ROOT_FOLDER}/posts`,
+        `${CLOUDINARY_ROOT_FOLDER}/stories`,
+        `${CLOUDINARY_ROOT_FOLDER}/reels`,
+        `${CLOUDINARY_ROOT_FOLDER}/chat`
+      ]
+    });
+  });
+  app.post("/api/media/cloudinary-sign", requireAuth, (req2, res) => {
+    if (!isCloudinaryConfigured()) {
+      return res.status(503).json({
+        error: "Cloudinary a\xFAn no est\xE1 configurado en las variables de entorno del servidor."
+      });
+    }
+    const category = normalizeKabalyCategory(req2.body?.category || req2.query?.category);
+    const rawType = String(req2.body?.resourceType || "auto").toLowerCase();
+    const resourceType = rawType === "video" ? "video" : rawType === "image" ? "image" : "auto";
+    const signed = generateSignedUploadParams({
+      category,
+      resourceType,
+      userId: req2.user.id
+    });
+    if (!signed) {
+      return res.status(500).json({ error: "No se pudo generar la firma de subida." });
+    }
+    res.json({ success: true, ...signed });
+  });
   app.post("/api/upload", requireAuth, (req2, res) => {
     uploadMediaMiddleware.single("file")(req2, res, async (err) => {
       if (err) {
@@ -8272,7 +8615,10 @@ async function createServerApp() {
       if (!req2.file) {
         return res.status(400).json({ error: "No se ha enviado ning\xFAn archivo multimedia." });
       }
-      const isVideo = req2.file.mimetype.startsWith("video");
+      const category = normalizeKabalyCategory(
+        req2.query?.category || req2.body?.category || "posts"
+      );
+      const isVideo = req2.file.mimetype.startsWith("video") || req2.file.mimetype.startsWith("audio");
       let targetPath = req2.file.path;
       let targetFilename = req2.file.filename;
       let finalSize = req2.file.size;
@@ -8288,23 +8634,25 @@ async function createServerApp() {
         targetPath = compressed.filePath;
         targetFilename = compressed.filename;
         finalSize = compressed.size;
-      } else {
+      } else if (!isCloudinaryConfigured()) {
         const thumbRes = await extractVideoThumbnailWithFfmpeg(targetPath, targetFilename);
         if (thumbRes.thumbnailPath && thumbRes.thumbnailPublicUrl) {
-          const uploadedThumb = await processUploadedMedia(
-            thumbRes.thumbnailPath,
-            thumbRes.thumbnailPublicUrl,
-            "kabaly_thumbs"
-          );
-          thumbnailUrl = uploadedThumb.url;
+          thumbnailUrl = thumbRes.thumbnailPublicUrl;
         }
       }
       const localUrl = `/uploads/${targetFilename}`;
-      const uploaded = await processUploadedMedia(targetPath, localUrl, "kabaly_media");
+      const uploaded = await processUploadedMedia(targetPath, localUrl, category, {
+        isVideo,
+        userId: req2.user.id
+      });
       res.status(200).json({
         success: true,
         url: uploaded.url,
-        thumbnailUrl: thumbnailUrl || (!isVideo ? uploaded.url : void 0),
+        thumbnailUrl: uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : void 0),
+        blurPlaceholderUrl: uploaded.blurPlaceholderUrl,
+        hlsUrl: uploaded.hlsUrl,
+        publicId: uploaded.publicId,
+        folder: uploaded.folder,
         storageProvider: uploaded.provider,
         type: isVideo ? "video" : "image",
         mediaType: isVideo ? "video" : "image",
@@ -9992,6 +10340,36 @@ async function createServerApp() {
       res.status(status).json({ error: err.message || "Error al marcar como le\xEDda." });
     }
   });
+  app.get("/api/realtime/status", (_req, res) => {
+    res.json({
+      provider: isAblyConfigured() ? "ably" : "sse",
+      channelPrefix: ABLY_CHANNEL_PREFIX
+    });
+  });
+  app.get("/api/realtime/ably-token", async (req2, res) => {
+    if (!isAblyConfigured()) {
+      return res.status(503).json({ error: "Ably no est\xE1 configurado en el servidor." });
+    }
+    try {
+      let authorizedConversationIds = [];
+      if (req2.user?.id) {
+        const convs = await getUserConversations(req2.user.id);
+        authorizedConversationIds = convs.map((c) => c.id).filter(Boolean);
+      }
+      const tokenRequest = await createAblyTokenRequest({
+        userId: req2.user?.id || null,
+        authorizedConversationIds
+      });
+      if (!tokenRequest) {
+        return res.status(503).json({ error: "No se pudo emitir el token Ably." });
+      }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.json(tokenRequest);
+    } catch (err) {
+      console.error("[Ably Token Error]:", err);
+      res.status(500).json({ error: "Error al generar token de tiempo real." });
+    }
+  });
   app.get("/api/realtime/stream", (req2, res) => {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -10060,14 +10438,29 @@ data: ${JSON.stringify({ userId, onlineUsers: realtimeHub.getOnlineUserIds() })}
       if (!req2.file) {
         return res.status(400).json({ error: "No se ha proporcionado ninguna imagen." });
       }
+      let storedFilename = req2.file.filename;
+      let storageProvider = "local";
+      if (isCloudinaryConfigured()) {
+        const isVideo = req2.file.mimetype.startsWith("video") || req2.file.mimetype.startsWith("audio");
+        const uploaded = await processUploadedMedia(
+          req2.file.path,
+          req2.file.filename,
+          "chat",
+          { isVideo, userId: req2.user.id }
+        );
+        if (uploaded.provider === "cloudinary" && uploaded.url) {
+          storedFilename = uploaded.url;
+          storageProvider = "cloudinary";
+        }
+      }
       const attach = await createChatAttachment({
         userId: req2.user.id,
-        filename: req2.file.filename,
+        filename: storedFilename,
         originalName: req2.file.originalname,
         mimeType: req2.file.mimetype,
         size: req2.file.size
       });
-      res.status(201).json({ success: true, ...attach });
+      res.status(201).json({ success: true, storageProvider, ...attach });
     } catch (err) {
       const status = err.status || 500;
       res.status(status).json({ error: err.message || "Error al subir adjunto de chat." });
@@ -10076,6 +10469,10 @@ data: ${JSON.stringify({ userId, onlineUsers: realtimeHub.getOnlineUserIds() })}
   app.get("/api/chat/attachments/:id", requireAuth, async (req2, res) => {
     try {
       const attachInfo = await getChatAttachmentForUser(req2.params.id, req2.user.id);
+      if (attachInfo.filename && attachInfo.filename.startsWith("https://")) {
+        res.setHeader("Cache-Control", "private, max-age=3600");
+        return res.redirect(302, attachInfo.filename);
+      }
       const filePath = import_path4.default.join(PRIVATE_CHAT_DIR, attachInfo.filename);
       if (!import_fs5.default.existsSync(filePath)) {
         return res.status(404).json({ error: "El archivo adjunto no existe en disco." });
