@@ -22,7 +22,10 @@ import {
   listUserSessions,
   revokeUserSessionByPublicId,
   revokeOtherUserSessions,
+  revokeAllUserSessions,
   updateUserPreferences,
+  updateUserPrivacySettings,
+  recordAuditLog,
   changeUserPassword,
   createEmailVerification,
   confirmEmailVerification,
@@ -83,6 +86,9 @@ import {
   getStoryViewers,
   toggleStoryLike,
   getUserArchivedStories,
+  registerMediaAsset,
+  restoreArchivedStory,
+  permanentlyDeleteStory,
   getPublicReviews,
   getUserConsultations,
   getUserLedger,
@@ -172,6 +178,18 @@ import {
   isAblyConfigured,
 } from './src/services/ablyService';
 import { sendKabalyEmail, EmailTemplates } from './src/services/emailService';
+import {
+  getPublicFirebaseWebConfig,
+  registerPushDevice,
+  unlinkPushDevice,
+  updateUserPushCategoryPreferences,
+} from './src/services/fcmPushService';
+import {
+  createDatabaseBackup,
+  listDatabaseBackups,
+  startAutomatedBackupSchedule,
+  verifyDatabaseBackup,
+} from './src/services/backupService';
 
 // Initialize Gemini Client server-side
 const ai = new GoogleGenAI({
@@ -308,12 +326,14 @@ export async function createServerApp() {
   // Registro de usuario permanente
   app.post('/api/auth/register', async (req, res) => {
     try {
-      const { name, lastName, email, password, role, isAgeVerified, preferences, platform } = req.body;
+      const { name, lastName, email, password, birthDate, gender, role, isAgeVerified, preferences, platform } = req.body;
       const { user, sessionToken, verificationCode, verificationToken } = await registerUser({
         name,
         lastName,
         email,
         password,
+        birthDate,
+        gender,
         role,
         isAgeVerified: !!isAgeVerified,
         preferences,
@@ -580,8 +600,8 @@ export async function createServerApp() {
   app.post('/api/auth/change-password', requireAuth, async (req, res) => {
     try {
       const { currentPassword, newPassword } = req.body || {};
-      await changeUserPassword(req.user!.id, currentPassword, newPassword);
-      res.json({ success: true, message: 'Contraseña actualizada correctamente.' });
+      await changeUserPassword(req.user!.id, currentPassword, newPassword, req.sessionToken);
+      res.json({ success: true, message: 'Contraseña actualizada correctamente. Las sesiones en otros dispositivos han sido revocadas.' });
     } catch (err: any) {
       res.status(err.status || 400).json({ error: err.message || 'Error al cambiar la contraseña.' });
     }
@@ -614,6 +634,161 @@ export async function createServerApp() {
     } catch {
       res.status(500).json({ error: 'Error al revocar otras sesiones.' });
     }
+  });
+
+  app.post('/api/auth/sessions/revoke-all', requireAuth, async (req, res) => {
+    try {
+      const revoked = await revokeAllUserSessions(req.user!.id);
+      clearSessionCookie(res);
+      res.json({ success: true, revoked });
+    } catch {
+      res.status(500).json({ error: 'Error al cerrar todas las sesiones.' });
+    }
+  });
+
+  // Configuración granular de privacidad de cuenta
+  app.put('/api/users/privacy', requireAuth, async (req, res) => {
+    try {
+      const user = await updateUserPrivacySettings(req.user!.id, req.body || {});
+      res.json({ success: true, user });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al actualizar privacidad.' });
+    }
+  });
+
+  // Exportación completa de datos personales del usuario (RGPD Art. 15 y 20)
+  app.get('/api/users/me/export-data', requireAuth, async (req, res) => {
+    try {
+      const userId = req.user!.id;
+      const db = await getDb();
+      const [
+        userRow,
+        sessions,
+        followers,
+        following,
+        posts,
+        stories,
+        highlights,
+        comments,
+        conversations,
+        messages,
+        notifications,
+        ledger,
+        orders,
+        mediaAssets,
+      ] = await Promise.all([
+        db.get<any>(
+          `SELECT id, name, last_name, email, email_verified, birth_date, gender, role, avatar, cover_image, handle, bio,
+                  is_private, preferences_json, privacy_settings_json, auth_provider, account_status,
+                  coins_balance, purchased_coins_balance, earnings_coins_balance, created_at, updated_at, last_login_at
+           FROM users WHERE id = ?`,
+          [userId]
+        ),
+        listUserSessions(userId, req.sessionToken),
+        db.query<any>('SELECT follower_id, created_at FROM follows WHERE following_id = ?', [userId]),
+        db.query<any>('SELECT following_id, created_at FROM follows WHERE follower_id = ?', [userId]),
+        db.query<any>('SELECT id, title, description, category, video_url, thumbnail_url, media_type, created_at FROM videos WHERE tarotista_id = ?', [userId]),
+        db.query<any>('SELECT id, media_url, media_type, caption, created_at, expires_at FROM stories WHERE user_id = ? AND is_deleted = 0', [userId]),
+        db.query<any>('SELECT id, title, cover_url, media_url, media_type, created_at FROM profile_highlights WHERE user_id = ?', [userId]),
+        db.query<any>('SELECT id, video_id, content, created_at FROM comments WHERE author_id = ? AND is_deleted = 0', [userId]),
+        db.query<any>('SELECT id, user_a_id, user_b_id, last_message_at, created_at FROM conversations WHERE user_a_id = ? OR user_b_id = ?', [userId, userId]),
+        db.query<any>('SELECT id, conversation_id, sender_id, recipient_id, content, created_at FROM messages WHERE sender_id = ? OR recipient_id = ?', [userId, userId]),
+        db.query<any>('SELECT id, type, message, is_read, created_at FROM notifications WHERE user_id = ?', [userId]),
+        db.query<any>('SELECT id, type, amount_coins, amount_eur, description, timestamp FROM ledger WHERE user_id = ?', [userId]),
+        db.query<any>('SELECT id, order_number, package_id, coins, amount_cents, currency, status, created_at FROM coin_orders WHERE user_id = ?', [userId]),
+        db.query<any>('SELECT id, entity_type, storage_provider, url, resource_type, bytes, created_at FROM media_assets WHERE owner_id = ? AND is_deleted = 0', [userId]).catch(() => []),
+      ]);
+
+      await recordAuditLog({ userId, action: 'gdpr_export', ip: req.ip, userAgent: req.headers['user-agent'] });
+
+      res.setHeader('Content-Disposition', `attachment; filename="kabaly_datos_${userId}.json"`);
+      res.json({
+        exportedAt: new Date().toISOString(),
+        platform: 'KABALY',
+        account: userRow,
+        activeSessions: sessions,
+        followers,
+        following,
+        posts,
+        stories,
+        highlights,
+        comments,
+        conversations,
+        messages,
+        notifications,
+        walletLedger: ledger,
+        coinOrders: orders,
+        mediaAssets,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Error al exportar tus datos personales.' });
+    }
+  });
+
+  // Notificaciones Push (Firebase Cloud Messaging + preferencias por categoría)
+  app.get('/api/push/config', (_req, res) => {
+    res.json(getPublicFirebaseWebConfig());
+  });
+
+  app.post('/api/push/register', requireAuth, async (req, res) => {
+    try {
+      const { fcmToken, platform, deviceName, categories } = req.body || {};
+      const result = await registerPushDevice({
+        userId: req.user!.id,
+        fcmToken,
+        platform,
+        deviceName,
+        categories,
+      });
+      res.status(201).json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(err.status || 400).json({ error: err.message || 'Error al registrar dispositivo push.' });
+    }
+  });
+
+  app.post('/api/push/unregister', async (req, res) => {
+    try {
+      const { fcmToken } = req.body || {};
+      if (fcmToken) {
+        await unlinkPushDevice({ fcmToken });
+      } else if (req.user?.id) {
+        await unlinkPushDevice({ userId: req.user.id });
+      }
+      res.json({ success: true });
+    } catch {
+      res.json({ success: true });
+    }
+  });
+
+  app.put('/api/push/preferences', requireAuth, async (req, res) => {
+    try {
+      const categories = await updateUserPushCategoryPreferences(req.user!.id, req.body || {});
+      res.json({ success: true, categories });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'Error al guardar preferencias de notificaciones.' });
+    }
+  });
+
+  // Copias de seguridad verificables (solo administradores)
+  app.get('/api/admin/backups', requireAdmin, async (_req, res) => {
+    const backups = await listDatabaseBackups();
+    res.json({ success: true, backups });
+  });
+
+  app.post('/api/admin/backups/create', requireAdmin, async (req, res) => {
+    try {
+      const summary = await createDatabaseBackup('manual_admin');
+      const verification = await verifyDatabaseBackup(summary.filename);
+      await recordAuditLog({ userId: req.user!.id, action: 'backup_created', metadata: { filename: summary.filename } });
+      res.status(201).json({ success: true, backup: summary, verification });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Error al generar copia de seguridad.' });
+    }
+  });
+
+  app.post('/api/admin/backups/verify', requireAdmin, async (req, res) => {
+    const verification = await verifyDatabaseBackup(req.body?.filename);
+    res.json({ success: true, verification });
   });
 
   // Preferencias personales sincronizadas en la nube
@@ -679,9 +854,12 @@ export async function createServerApp() {
     }
   });
 
-  // Cierre de sesión
+  // Cierre de sesión (desvincula también token push del dispositivo si se envía)
   app.post('/api/auth/logout', async (req, res) => {
     try {
+      if (req.body?.fcmToken) {
+        await unlinkPushDevice({ fcmToken: String(req.body.fcmToken) }).catch(() => {});
+      }
       await logoutUser(req.sessionToken);
       clearSessionCookie(res);
       res.json({ success: true, message: 'Sesión finalizada correctamente.' });
@@ -954,10 +1132,26 @@ export async function createServerApp() {
         userId: req.user!.id,
       });
 
+      const resolvedThumb = uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : undefined);
+      const assetId = await registerMediaAsset({
+        ownerId: req.user!.id,
+        entityType: category,
+        storageProvider: uploaded.provider,
+        cloudinaryPublicId: uploaded.publicId || null,
+        folder: uploaded.folder || null,
+        url: uploaded.url,
+        thumbnailUrl: resolvedThumb || null,
+        resourceType: req.file.mimetype.startsWith('audio') ? 'audio' : isVideo ? 'video' : 'image',
+        mimeType: req.file.mimetype,
+        bytes: finalSize,
+        accessMode: category === 'chat' ? 'participants_only' : 'public',
+      }).catch(() => undefined);
+
       res.status(200).json({
         success: true,
+        assetId,
         url: uploaded.url,
-        thumbnailUrl: uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : undefined),
+        thumbnailUrl: resolvedThumb,
         blurPlaceholderUrl: uploaded.blurPlaceholderUrl,
         hlsUrl: uploaded.hlsUrl,
         publicId: uploaded.publicId,
@@ -1400,13 +1594,22 @@ export async function createServerApp() {
     }
   });
 
+  app.post('/api/stories/:id/restore', requireAuth, async (req, res) => {
+    try {
+      const restored = await restoreArchivedStory(req.params.id, req.user!.id);
+      realtimeHub.broadcast('story_created', { story: restored });
+      res.json({ success: true, story: restored });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ error: err.message || 'No se pudo recuperar la historia.' });
+    }
+  });
+
   app.delete('/api/stories/:id', requireAuth, async (req, res) => {
     try {
-      const result = await deleteStory(
-        req.params.id,
-        req.user!.id,
-        req.user!.role === 'admin'
-      );
+      const permanent = req.query.permanent === '1' || req.query.permanent === 'true';
+      const result = permanent
+        ? await permanentlyDeleteStory(req.params.id, req.user!.id, req.user!.role === 'admin')
+        : await deleteStory(req.params.id, req.user!.id, req.user!.role === 'admin');
       realtimeHub.broadcast('story_deleted', { storyId: req.params.id });
       res.json(result);
     } catch (err: any) {
@@ -3097,6 +3300,18 @@ export async function createServerApp() {
         size: req.file.size,
       });
 
+      await registerMediaAsset({
+        ownerId: req.user!.id,
+        entityType: 'chat',
+        entityId: attach.id,
+        storageProvider,
+        url: storedFilename.startsWith('https://') ? storedFilename : attach.url,
+        resourceType: req.file.mimetype.startsWith('video') ? 'video' : 'image',
+        mimeType: req.file.mimetype,
+        bytes: req.file.size,
+        accessMode: 'participants_only',
+      }).catch(() => {});
+
       res.status(201).json({ success: true, storageProvider, ...attach });
     } catch (err: any) {
       const status = err.status || 500;
@@ -3261,7 +3476,8 @@ export async function startServer() {
   const app = await createServerApp();
   const PORT = process.env.PORT || 3001;
 
-  // Janitor en segundo plano para recuperar consultas vencidas/abandonadas
+  // Janitor en segundo plano para recuperar consultas vencidas/abandonadas y copias de seguridad automáticas
+  startAutomatedBackupSchedule();
   autoExpireConsultations().catch(err => console.error('[Janitor Startup Error]:', err));
   setInterval(() => {
     autoExpireConsultations().catch(err => console.error('[Janitor Interval Error]:', err));

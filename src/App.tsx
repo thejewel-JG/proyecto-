@@ -39,6 +39,7 @@ import { SacredFlameIcon, CrystalBallIcon, AstralCompassIcon, SolomonStarIcon } 
 import { getSecureToken, initNativeShell, saveKnownAccount, saveSecureToken } from './utils/nativeBridge';
 import { LiveStatusProvider } from './context/LiveStatusContext';
 import { LiveAvatar } from './components/LiveAvatar';
+import { realtimeClient } from './services/realtimeClient';
 
 export const App: React.FC = () => {
   // App state
@@ -197,88 +198,79 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  // Sincronización en tiempo real del estado de directos (SSE global para todos los usuarios e invitados)
+  // Sincronización en tiempo real del estado de directos (Ably `kabaly:global` con fallback SSE)
   useEffect(() => {
-    const es = new EventSource('/api/realtime/stream');
-
-    es.addEventListener('live_stream_started', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.stream) {
-          setLiveStreams((prev) => [
-            data.stream,
-            ...prev.filter((s) => s.id !== data.stream.id && s.tarotistaId !== data.stream.tarotistaId),
-          ]);
-        }
-      } catch {}
+    const unsubStart = realtimeClient.subscribeGlobal('live_stream_started', (data: any) => {
+      if (data?.stream) {
+        setLiveStreams((prev) => [
+          data.stream,
+          ...prev.filter((s) => s.id !== data.stream.id && s.tarotistaId !== data.stream.tarotistaId),
+        ]);
+      }
     });
 
-    es.addEventListener('live_stream_ended', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.streamId) {
-          setLiveStreams((prev) => prev.filter((s) => s.id !== data.streamId));
-        }
-      } catch {}
+    const unsubEnd = realtimeClient.subscribeGlobal('live_stream_ended', (data: any) => {
+      if (data?.streamId) {
+        setLiveStreams((prev) => prev.filter((s) => s.id !== data.streamId));
+      }
     });
 
-    return () => es.close();
+    return () => {
+      unsubStart();
+      unsubEnd();
+    };
   }, []);
 
-  // Conexión global en tiempo real (SSE + Notificaciones Push del Navegador)
+  // Conexión unificada en tiempo real (Ably `kabaly:user:*` + Notificaciones Push del Navegador)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser?.id) return;
+    realtimeClient.refreshAuth(currentUser.id);
 
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {});
     }
 
-    const es = new EventSource('/api/realtime/stream');
+    const unsubMsg = realtimeClient.subscribeUser(currentUser.id, 'new_message', (data: any) => {
+      setUnreadMessagesCount((prev) => prev + 1);
+      const title = `✦ Nuevo susurro de ${data?.senderName || 'un alma'}`;
+      const body = data?.message?.content || 'Te ha enviado un mensaje privado.';
+      setRealtimeToast({ title, body });
+      setTimeout(() => setRealtimeToast(null), 4500);
 
-    es.addEventListener('new_message', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        setUnreadMessagesCount((prev) => prev + 1);
-        const title = `✦ Nuevo susurro de ${data.senderName || 'un alma'}`;
-        const body = data.message?.content || 'Te ha enviado un mensaje privado.';
-        setRealtimeToast({ title, body });
-        setTimeout(() => setRealtimeToast(null), 4500);
-
-        if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-          new Notification(title, { body, icon: '/icon.svg' });
-        }
-      } catch {
-        // silencioso
+      if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+        new Notification(title, { body, icon: '/icon-192.png' });
       }
     });
 
-    es.addEventListener('new_notification', (e: any) => {
-      try {
-        const data = JSON.parse(e.data);
-        setUnreadNotificationsCount((prev) => prev + 1);
-        const title = '✦ Eco del Cosmos';
-        const body = data.message || 'Nueva interacción en tu templo.';
-        setRealtimeToast({ title, body });
-        setTimeout(() => setRealtimeToast(null), 4500);
+    const unsubNotif = realtimeClient.subscribeUser(currentUser.id, 'new_notification', (data: any) => {
+      setUnreadNotificationsCount((prev) => prev + 1);
+      const title = '✦ Eco del Cosmos';
+      const body = data?.message || 'Nueva interacción en tu templo.';
+      setRealtimeToast({ title, body });
+      setTimeout(() => setRealtimeToast(null), 4500);
 
-        if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-          new Notification(title, { body, icon: '/icon.svg' });
-        }
-      } catch {
-        // silencioso
+      if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+        new Notification(title, { body, icon: '/icon-192.png' });
       }
     });
 
-    return () => es.close();
-  }, [currentUser]);
+    return () => {
+      unsubMsg();
+      unsubNotif();
+    };
+  }, [currentUser?.id]);
 
-  // Load state from backend server (preserva sesión verificada mediante cookie HttpOnly o token seguro)
+  // Load state from backend server (preserva sesión permanente: NUNCA cierra sesión por errores de red o reinicios 502/503)
   const fetchState = async () => {
     try {
       const savedToken = await getSecureToken();
       const res = await fetch('/api/state', {
         headers: savedToken ? { Authorization: `Bearer ${savedToken}` } : {},
       });
+      if (!res.ok) {
+        // Error temporal de red o reinicio del servidor: conservar sesión local intacta
+        return;
+      }
       const data = await res.json();
 
       if (data.currentUser) {
@@ -302,12 +294,15 @@ export const App: React.FC = () => {
             localStorage.setItem('kabaly_user', JSON.stringify(restData.user));
             setCurrentUser(restData.user);
             saveKnownAccount(restData.user, restData.sessionToken || savedToken);
-          } else {
+          } else if (restRes.status === 401 || restRes.status === 403) {
+            // Únicamente cerrar sesión si el servidor confirma explícitamente que fue revocada o expiró (401/403)
             await saveSecureToken(null);
             localStorage.removeItem('kabaly_user');
             setCurrentUser(null);
           }
-        } catch {}
+        } catch {
+          // Conservar sesión si la red cae momentáneamente
+        }
       }
 
       setTarotistaProfiles(data.tarotistaProfiles || []);
@@ -327,6 +322,22 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     fetchState();
+    const handleReconnect = () => {
+      if (navigator.onLine) {
+        fetchState();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchState();
+      }
+    };
+    window.addEventListener('online', handleReconnect);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleReconnect);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const handleAuthSuccess = async (user: User, sessionToken?: string) => {

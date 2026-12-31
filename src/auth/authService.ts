@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../db/database';
-import { ActiveSessionInfo, UserPreferences } from '../types';
+import { ActiveSessionInfo, PrivacySettings, UserPreferences } from '../types';
 import { getDefaultAvatarForGender, resolveUserAvatar } from '../utils/defaultAvatars';
 
 export interface UserSessionData {
@@ -10,6 +10,9 @@ export interface UserSessionData {
   lastName?: string;
   email: string;
   emailVerified?: boolean;
+  birthDate?: string;
+  accountStatus?: 'active' | 'suspended' | 'deleted';
+  privacySettings?: PrivacySettings;
   authProvider?: 'email' | 'google' | 'apple';
   googleLinked?: boolean;
   appleLinked?: boolean;
@@ -51,12 +54,28 @@ export function mapRowToUserSessionData(row: any): UserSessionData {
     } catch {}
   }
 
+  let parsedPrivacy: PrivacySettings | undefined;
+  if (row.privacy_settings_json) {
+    try {
+      parsedPrivacy = JSON.parse(row.privacy_settings_json);
+    } catch {}
+  }
+
   return {
     id: row.id,
     name: row.name,
     lastName: row.last_name || undefined,
     email: row.email,
     emailVerified: !!row.email_verified,
+    birthDate: row.birth_date || undefined,
+    accountStatus: (row.account_status as 'active' | 'suspended' | 'deleted') || 'active',
+    privacySettings: parsedPrivacy || {
+      privateProfile: !!row.is_private,
+      whoCanMessage: 'everyone',
+      whoCanComment: 'everyone',
+      showActivityStatus: true,
+      showFollowersList: true,
+    },
     authProvider: (row.auth_provider as 'email' | 'google' | 'apple') || 'email',
     googleLinked: !!row.google_sub,
     appleLinked: !!row.apple_sub,
@@ -106,11 +125,45 @@ function hashToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+export async function recordAuditLog(params: {
+  userId?: string | null;
+  action: string;
+  targetType?: string;
+  targetId?: string;
+  ip?: string;
+  userAgent?: string;
+  metadata?: Record<string, any>;
+}): Promise<void> {
+  try {
+    const db = await getDb();
+    const id = `aud_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await db.run(
+      `INSERT INTO activity_audit_logs (id, user_id, action, target_type, target_id, ip, user_agent, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        params.userId || null,
+        params.action,
+        params.targetType || null,
+        params.targetId || null,
+        params.ip || null,
+        params.userAgent ? String(params.userAgent).slice(0, 500) : null,
+        params.metadata ? JSON.stringify(params.metadata) : null,
+        new Date().toISOString(),
+      ]
+    );
+  } catch {
+    // Nunca interrumpir flujo principal si el log falla durante migración inicial
+  }
+}
+
 export async function registerUser(params: {
   name: string;
   lastName?: string;
   email: string;
   password: string;
+  birthDate?: string;
+  gender?: string;
   role?: string;
   isAgeVerified: boolean;
   preferences?: UserPreferences;
@@ -165,11 +218,18 @@ export async function registerUser(params: {
     rememberLastAccount: params.preferences?.rememberLastAccount ?? true,
   });
 
+  const safeGender = ['female', 'male', 'neutral'].includes(String(params.gender || ''))
+    ? String(params.gender)
+    : 'unspecified';
+  const initialAvatar = getDefaultAvatarForGender(safeGender as any);
+  const birthDate = params.birthDate ? String(params.birthDate).trim().slice(0, 32) : null;
+
   await db.run(`
     INSERT INTO users (
       id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
-      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?)
+      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider,
+      birth_date, gender, account_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?, 'active', ?, ?)
   `, [
     userId,
     name,
@@ -177,10 +237,12 @@ export async function registerUser(params: {
     email,
     passwordHash,
     safeRole,
-    DEFAULT_AVATAR,
+    initialAvatar,
     handle,
     now,
     prefsJson,
+    birthDate,
+    safeGender,
     now,
     now
   ]);
@@ -393,12 +455,17 @@ export async function loginUser(params: {
     throw { status: 401, message: 'Credenciales incorrectas. Verifique su correo y contraseña.' };
   }
 
+  if (row.account_status === 'suspended' || row.account_status === 'deleted') {
+    throw { status: 403, message: 'Esta cuenta se encuentra desactivada o suspendida.' };
+  }
+
   await db.run('DELETE FROM login_attempts WHERE identifier = ?', [rateLimitIdentifier]);
   const nowIso = now.toISOString();
   await db.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', [nowIso, nowIso, row.id]);
   const updatedRow = await db.get<any>('SELECT * FROM users WHERE id = ?', [row.id]);
 
   const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  await recordAuditLog({ userId: row.id, action: 'login', ip: params.ip, userAgent: params.userAgent });
   return { user: mapRowToUserSessionData(updatedRow || row), sessionToken };
 }
 
@@ -427,8 +494,10 @@ export async function createSession(userId: string, userAgent?: string, ip?: str
   return sessionToken;
 }
 
-export async function getSessionUser(sessionToken: string | undefined): Promise<UserSessionData | null> {
-  if (!sessionToken || typeof sessionToken !== 'string') return null;
+export async function getSessionUserWithRenewal(
+  sessionToken: string | undefined
+): Promise<{ user: UserSessionData | null; renewed: boolean }> {
+  if (!sessionToken || typeof sessionToken !== 'string') return { user: null, renewed: false };
 
   const db = await getDb();
   const session = await db.get<{ user_id: string; expires_at: string }>(
@@ -436,25 +505,43 @@ export async function getSessionUser(sessionToken: string | undefined): Promise<
     [sessionToken]
   );
 
-  if (!session) return null;
+  if (!session) return { user: null, renewed: false };
 
   const now = new Date();
   const expiresAt = new Date(session.expires_at);
   if (expiresAt <= now) {
     await db.run('DELETE FROM sessions WHERE id = ?', [sessionToken]);
-    return null;
+    return { user: null, renewed: false };
   }
 
   const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [session.user_id]);
-  if (!row) {
+  if (!row || row.account_status === 'suspended' || row.account_status === 'deleted') {
     await db.run('DELETE FROM sessions WHERE id = ?', [sessionToken]);
-    return null;
+    return { user: null, renewed: false };
   }
 
-  // Actualizar last_active_at de forma ligera
-  db.run('UPDATE sessions SET last_active_at = ? WHERE id = ?', [now.toISOString(), sessionToken]).catch(() => {});
+  // Renovación deslizante automática (sliding session): si quedan menos de 330 días, extender a 365 días completos
+  const msRemaining = expiresAt.getTime() - now.getTime();
+  const renewThresholdMs = 330 * 24 * 60 * 60 * 1000;
+  let renewed = false;
+  if (msRemaining < renewThresholdMs) {
+    const nextExpires = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    db.run('UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE id = ?', [
+      now.toISOString(),
+      nextExpires,
+      sessionToken,
+    ]).catch(() => {});
+    renewed = true;
+  } else {
+    db.run('UPDATE sessions SET last_active_at = ? WHERE id = ?', [now.toISOString(), sessionToken]).catch(() => {});
+  }
 
-  return mapRowToUserSessionData(row);
+  return { user: mapRowToUserSessionData(row), renewed };
+}
+
+export async function getSessionUser(sessionToken: string | undefined): Promise<UserSessionData | null> {
+  const { user } = await getSessionUserWithRenewal(sessionToken);
+  return user;
 }
 
 export async function logoutUser(sessionToken: string | undefined): Promise<void> {
@@ -500,7 +587,51 @@ export async function revokeUserSessionByPublicId(userId: string, publicId: stri
 export async function revokeOtherUserSessions(userId: string, currentToken: string): Promise<number> {
   const db = await getDb();
   const result = await db.run('DELETE FROM sessions WHERE user_id = ? AND id != ?', [userId, currentToken]);
+  await recordAuditLog({ userId, action: 'revoke_other_sessions', metadata: { revoked: result.changes || 0 } });
   return result.changes || 0;
+}
+
+export async function revokeAllUserSessions(userId: string): Promise<number> {
+  const db = await getDb();
+  const result = await db.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  await db.run('UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE user_id = ?', [
+    new Date().toISOString(),
+    userId,
+  ]).catch(() => {});
+  await recordAuditLog({ userId, action: 'revoke_all_sessions', metadata: { revoked: result.changes || 0 } });
+  return result.changes || 0;
+}
+
+export async function updateUserPrivacySettings(userId: string, privacy: PrivacySettings): Promise<UserSessionData> {
+  const db = await getDb();
+  const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!row) throw { status: 404, message: 'Usuario no encontrado.' };
+
+  let currentPrivacy: PrivacySettings = {
+    privateProfile: !!row.is_private,
+    whoCanMessage: 'everyone',
+    whoCanComment: 'everyone',
+    showActivityStatus: true,
+    showFollowersList: true,
+  };
+  if (row.privacy_settings_json) {
+    try {
+      currentPrivacy = { ...currentPrivacy, ...JSON.parse(row.privacy_settings_json) };
+    } catch {}
+  }
+
+  const merged: PrivacySettings = { ...currentPrivacy, ...privacy };
+  const isPrivateFlag = merged.privateProfile !== undefined ? (merged.privateProfile ? 1 : 0) : row.is_private;
+  const now = new Date().toISOString();
+
+  await db.run(
+    'UPDATE users SET privacy_settings_json = ?, is_private = ?, updated_at = ? WHERE id = ?',
+    [JSON.stringify(merged), isPrivateFlag, now, userId]
+  );
+  await recordAuditLog({ userId, action: 'privacy_updated' });
+
+  const updated = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
+  return mapRowToUserSessionData(updated);
 }
 
 export async function updateUserPreferences(userId: string, prefs: UserPreferences): Promise<UserSessionData> {
@@ -530,7 +661,12 @@ export async function updateUserPreferences(userId: string, prefs: UserPreferenc
   return mapRowToUserSessionData(updated);
 }
 
-export async function changeUserPassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+export async function changeUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+  currentSessionToken?: string
+): Promise<void> {
   const db = await getDb();
   if (!newPassword || newPassword.length < 8) {
     throw { status: 400, message: 'La nueva contraseña debe tener al menos 8 caracteres.' };
@@ -538,7 +674,6 @@ export async function changeUserPassword(userId: string, currentPassword: string
   const row = await db.get<any>('SELECT * FROM users WHERE id = ?', [userId]);
   if (!row) throw { status: 404, message: 'Usuario no encontrado.' };
 
-  // Si la cuenta se creó con email, exigir contraseña actual; si es OAuth sin contraseña conocida, permitir establecerla si coincide o si nunca tuvo login por email
   if (row.auth_provider === 'email') {
     const valid = await bcrypt.compare(currentPassword || '', row.password_hash);
     if (!valid) {
@@ -553,6 +688,13 @@ export async function changeUserPassword(userId: string, currentPassword: string
 
   const nextHash = await bcrypt.hash(newPassword, 12);
   await db.run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [nextHash, new Date().toISOString(), userId]);
+  // Por seguridad, revocar sesiones activas en otros dispositivos al cambiar contraseña
+  if (currentSessionToken) {
+    await db.run('DELETE FROM sessions WHERE user_id = ? AND id != ?', [userId, currentSessionToken]);
+  } else {
+    await db.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  }
+  await recordAuditLog({ userId, action: 'password_changed' });
 }
 
 export async function createEmailVerification(userId: string, email: string): Promise<{ code: string; rawToken: string }> {
@@ -693,18 +835,25 @@ export async function deleteUserAccount(userId: string): Promise<void> {
     } catch {}
   };
 
+  const nowIso = new Date().toISOString();
   await safeDel('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  await safeDel('UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE user_id = ?', [nowIso, userId]);
+  await safeDel('UPDATE media_assets SET is_deleted = 1, deleted_at = ? WHERE owner_id = ?', [nowIso, userId]);
   await safeDel('DELETE FROM webauthn_credentials WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM email_verification_tokens WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM password_reset_tokens WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM user_workspace_items WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM follows WHERE follower_id = ? OR following_id = ?', [userId, userId]);
   await safeDel('DELETE FROM post_likes WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM story_likes WHERE user_id = ?', [userId]);
+  await safeDel('DELETE FROM story_views WHERE viewer_id = ?', [userId]);
   await safeDel('DELETE FROM saved_posts WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM stories WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM profile_highlights WHERE user_id = ?', [userId]);
   await safeDel('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', [userId, userId]);
   await safeDel('DELETE FROM videos WHERE tarotista_id = ?', [userId]);
   await safeDel('DELETE FROM tarotista_profiles WHERE user_id = ?', [userId]);
+  // Conservar registros contables (ledger / coin_orders) anonimizados por obligaciones legales y fiscales
+  await recordAuditLog({ userId: null, action: 'account_deleted', targetType: 'user', targetId: userId });
   await safeDel('DELETE FROM users WHERE id = ?', [userId]);
 }

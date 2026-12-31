@@ -1605,6 +1605,97 @@ export async function runMigrations(db: IDatabase): Promise<void> {
     );
     console.log('[Database] Migración 015_story_likes completada.');
   }
+
+  // Migración 016: Persistencia empresarial completa (media_assets, push_devices, live_stream_participants, auditoría, privacidad y birth_date)
+  if (!appliedSet.has('016_enterprise_persistence_complete')) {
+    console.log('[Database] Aplicando migración: 016_enterprise_persistence_complete...');
+    const safeAlter = async (sql: string) => {
+      try {
+        await db.run(sql);
+      } catch {
+        // Columna o índice ya existente
+      }
+    };
+
+    await safeAlter(`ALTER TABLE users ADD COLUMN birth_date VARCHAR(32) DEFAULT NULL`);
+    await safeAlter(`ALTER TABLE users ADD COLUMN privacy_settings_json TEXT DEFAULT NULL`);
+    await safeAlter(`ALTER TABLE users ADD COLUMN account_status VARCHAR(32) NOT NULL DEFAULT 'active'`);
+    await safeAlter(`ALTER TABLE messages ADD COLUMN story_id VARCHAR(64) DEFAULT NULL`);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS media_assets (
+        id VARCHAR(64) PRIMARY KEY,
+        owner_id VARCHAR(64) NOT NULL,
+        entity_type VARCHAR(32) NOT NULL DEFAULT 'post',
+        entity_id VARCHAR(64) DEFAULT NULL,
+        storage_provider VARCHAR(32) NOT NULL DEFAULT 'local',
+        cloudinary_public_id VARCHAR(255) DEFAULT NULL,
+        folder VARCHAR(128) DEFAULT NULL,
+        url TEXT NOT NULL,
+        thumbnail_url TEXT DEFAULT NULL,
+        resource_type VARCHAR(32) NOT NULL DEFAULT 'image',
+        mime_type VARCHAR(128) DEFAULT NULL,
+        bytes BIGINT NOT NULL DEFAULT 0,
+        width INT DEFAULT NULL,
+        height INT DEFAULT NULL,
+        duration_sec DOUBLE DEFAULT NULL,
+        access_mode VARCHAR(32) NOT NULL DEFAULT 'public',
+        is_deleted INT NOT NULL DEFAULT 0,
+        created_at DATETIME NOT NULL,
+        deleted_at DATETIME DEFAULT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_media_assets_owner ON media_assets (owner_id)`);
+    await safeAlter(`CREATE INDEX idx_media_assets_entity ON media_assets (entity_type, entity_id)`);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS push_devices (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) DEFAULT NULL,
+        fcm_token VARCHAR(512) NOT NULL UNIQUE,
+        platform VARCHAR(32) NOT NULL DEFAULT 'web',
+        device_name VARCHAR(128) DEFAULT NULL,
+        categories_json TEXT DEFAULT NULL,
+        is_active INT NOT NULL DEFAULT 1,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        last_seen_at DATETIME NOT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_push_devices_user ON push_devices (user_id, is_active)`);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_participants (
+        stream_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        role VARCHAR(32) NOT NULL DEFAULT 'viewer',
+        joined_at DATETIME NOT NULL,
+        left_at DATETIME DEFAULT NULL,
+        PRIMARY KEY (stream_id, user_id)
+      )
+    `);
+
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS activity_audit_logs (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) DEFAULT NULL,
+        action VARCHAR(64) NOT NULL,
+        target_type VARCHAR(64) DEFAULT NULL,
+        target_id VARCHAR(64) DEFAULT NULL,
+        ip VARCHAR(64) DEFAULT NULL,
+        user_agent TEXT DEFAULT NULL,
+        metadata_json TEXT DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_audit_logs_user ON activity_audit_logs (user_id, created_at)`);
+
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ['016_enterprise_persistence_complete', new Date().toISOString()]
+    );
+    console.log('[Database] Migración 016_enterprise_persistence_complete completada.');
+  }
 }
 
 

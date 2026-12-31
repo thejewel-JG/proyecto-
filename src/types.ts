@@ -1,5 +1,23 @@
 export type UserRole = 'cliente' | 'tarotista' | 'admin';
 
+export interface NotificationCategoryPreferences {
+  follows?: boolean;
+  messages?: boolean;
+  likes?: boolean;
+  comments?: boolean;
+  auras?: boolean;
+  live?: boolean;
+  consultations?: boolean;
+}
+
+export interface PrivacySettings {
+  privateProfile?: boolean;
+  whoCanMessage?: 'everyone' | 'followers' | 'nobody';
+  whoCanComment?: 'everyone' | 'followers';
+  showActivityStatus?: boolean;
+  showFollowersList?: boolean;
+}
+
 export interface UserPreferences {
   theme?: 'night' | 'day';
   language?: string;
@@ -8,6 +26,7 @@ export interface UserPreferences {
   biometricEnabled?: boolean;
   rememberLastAccount?: boolean;
   privateProfile?: boolean;
+  notificationCategories?: NotificationCategoryPreferences;
 }
 
 export interface User {
@@ -16,6 +35,9 @@ export interface User {
   lastName?: string;
   email: string;
   emailVerified?: boolean;
+  birthDate?: string;
+  accountStatus?: 'active' | 'suspended' | 'deleted';
+  privacySettings?: PrivacySettings;
   authProvider?: 'email' | 'google' | 'apple';
   googleLinked?: boolean;
   appleLinked?: boolean;

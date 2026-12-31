@@ -1247,6 +1247,88 @@ async function runMigrations(db) {
     );
     console.log("[Database] Migraci\xF3n 015_story_likes completada.");
   }
+  if (!appliedSet.has("016_enterprise_persistence_complete")) {
+    console.log("[Database] Aplicando migraci\xF3n: 016_enterprise_persistence_complete...");
+    const safeAlter = async (sql) => {
+      try {
+        await db.run(sql);
+      } catch {
+      }
+    };
+    await safeAlter(`ALTER TABLE users ADD COLUMN birth_date VARCHAR(32) DEFAULT NULL`);
+    await safeAlter(`ALTER TABLE users ADD COLUMN privacy_settings_json TEXT DEFAULT NULL`);
+    await safeAlter(`ALTER TABLE users ADD COLUMN account_status VARCHAR(32) NOT NULL DEFAULT 'active'`);
+    await safeAlter(`ALTER TABLE messages ADD COLUMN story_id VARCHAR(64) DEFAULT NULL`);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS media_assets (
+        id VARCHAR(64) PRIMARY KEY,
+        owner_id VARCHAR(64) NOT NULL,
+        entity_type VARCHAR(32) NOT NULL DEFAULT 'post',
+        entity_id VARCHAR(64) DEFAULT NULL,
+        storage_provider VARCHAR(32) NOT NULL DEFAULT 'local',
+        cloudinary_public_id VARCHAR(255) DEFAULT NULL,
+        folder VARCHAR(128) DEFAULT NULL,
+        url TEXT NOT NULL,
+        thumbnail_url TEXT DEFAULT NULL,
+        resource_type VARCHAR(32) NOT NULL DEFAULT 'image',
+        mime_type VARCHAR(128) DEFAULT NULL,
+        bytes BIGINT NOT NULL DEFAULT 0,
+        width INT DEFAULT NULL,
+        height INT DEFAULT NULL,
+        duration_sec DOUBLE DEFAULT NULL,
+        access_mode VARCHAR(32) NOT NULL DEFAULT 'public',
+        is_deleted INT NOT NULL DEFAULT 0,
+        created_at DATETIME NOT NULL,
+        deleted_at DATETIME DEFAULT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_media_assets_owner ON media_assets (owner_id)`);
+    await safeAlter(`CREATE INDEX idx_media_assets_entity ON media_assets (entity_type, entity_id)`);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS push_devices (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) DEFAULT NULL,
+        fcm_token VARCHAR(512) NOT NULL UNIQUE,
+        platform VARCHAR(32) NOT NULL DEFAULT 'web',
+        device_name VARCHAR(128) DEFAULT NULL,
+        categories_json TEXT DEFAULT NULL,
+        is_active INT NOT NULL DEFAULT 1,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        last_seen_at DATETIME NOT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_push_devices_user ON push_devices (user_id, is_active)`);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS live_stream_participants (
+        stream_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        role VARCHAR(32) NOT NULL DEFAULT 'viewer',
+        joined_at DATETIME NOT NULL,
+        left_at DATETIME DEFAULT NULL,
+        PRIMARY KEY (stream_id, user_id)
+      )
+    `);
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS activity_audit_logs (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) DEFAULT NULL,
+        action VARCHAR(64) NOT NULL,
+        target_type VARCHAR(64) DEFAULT NULL,
+        target_id VARCHAR(64) DEFAULT NULL,
+        ip VARCHAR(64) DEFAULT NULL,
+        user_agent TEXT DEFAULT NULL,
+        metadata_json TEXT DEFAULT NULL,
+        created_at DATETIME NOT NULL
+      )
+    `);
+    await safeAlter(`CREATE INDEX idx_audit_logs_user ON activity_audit_logs (user_id, created_at)`);
+    await db.run(
+      `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+      ["016_enterprise_persistence_complete", (/* @__PURE__ */ new Date()).toISOString()]
+    );
+    console.log("[Database] Migraci\xF3n 016_enterprise_persistence_complete completada.");
+  }
 }
 var import_path, import_fs, import_module, import_bcryptjs, import_promise, req, sqliteConstructor, SqliteDatabase, SqlJsDatabase, MysqlDatabase, dbInstance, lastDbError, activeDbClient, mysqlFallbackReason;
 var init_database = __esm({
@@ -1509,7 +1591,7 @@ async function createConsultationBooking(params) {
   const clientAvatar = params.clientAvatar || clientUser.avatar || "";
   const now = /* @__PURE__ */ new Date();
   const expiresAt = new Date(now.getTime() + ACCEPT_TIMEOUT_MS);
-  const consultationId = `cons_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+  const consultationId = `cons_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   await db.run("BEGIN TRANSACTION");
   try {
     const updateRes = await db.run(
@@ -1525,7 +1607,7 @@ async function createConsultationBooking(params) {
       throw { status: 400, message: "No se pudo reservar el saldo requerido para la consulta." };
     }
     const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [clientId]);
-    const ledgerId = `tx_hold_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_hold_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1678,7 +1760,7 @@ async function releaseConsultationHold(params) {
       [totalCoins, totalCoins, now, cons.client_id]
     );
     const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.client_id]);
-    const ledgerId = `tx_rel_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_rel_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1744,7 +1826,7 @@ async function startConsultation(consultationId, userId) {
   }
   const now = /* @__PURE__ */ new Date();
   const scheduledEndAt = new Date(now.getTime() + cons.duration_minutes * 60 * 1e3);
-  const roomToken = `room_${import_crypto7.default.randomBytes(24).toString("hex")}`;
+  const roomToken = `room_${import_crypto8.default.randomBytes(24).toString("hex")}`;
   await db.run(
     `UPDATE consultations 
      SET status = 'en_curso', 
@@ -1799,8 +1881,8 @@ async function completeConsultation(consultationId, _closedByUserId, _reason = "
       [cons.tarotista_id, cons.tarotista_user_id]
     );
     const tarotistaUser = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.tarotista_user_id]);
-    const ledgerTarotistaId = `tx_earn_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
-    const ledgerFeeId = `tx_fee_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+    const ledgerTarotistaId = `tx_earn_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
+    const ledgerFeeId = `tx_fee_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
     await db.run(
       `INSERT INTO ledger (
         id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -1862,7 +1944,7 @@ async function createConsultationDispute(params) {
   if (!isClient && !isTarotista) {
     throw { status: 403, message: "Solo los participantes de la consulta pueden abrir una disputa." };
   }
-  const disputeId = `disp_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+  const disputeId = `disp_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO consultation_disputes (
@@ -1932,7 +2014,7 @@ async function resolveConsultationDispute(params) {
         [coinsToRefund, now, cons.client_id]
       );
       const updatedClient = await db.get("SELECT coins_balance FROM users WHERE id = ?", [cons.client_id]);
-      const ledgerId = `tx_disp_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+      const ledgerId = `tx_disp_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT INTO ledger (
           id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -2036,7 +2118,7 @@ async function sendConsultationMessage(params) {
   if (!content.trim() && !cardData) {
     throw { status: 400, message: "El mensaje no puede estar vac\xEDo." };
   }
-  const id = `cmsg_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+  const id = `cmsg_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO consultation_messages (
@@ -2070,7 +2152,7 @@ async function getConsultationRoomCredentials(consultationId, userId) {
   }
   const now = /* @__PURE__ */ new Date();
   const expiresAt = cons.scheduled_end_at || new Date(now.getTime() + 30 * 60 * 1e3).toISOString();
-  const roomToken = cons.room_token || `token_${import_crypto7.default.randomBytes(16).toString("hex")}`;
+  const roomToken = cons.room_token || `token_${import_crypto8.default.randomBytes(16).toString("hex")}`;
   const role = isClient ? "client" : "tarotista";
   return {
     consultationId,
@@ -2109,7 +2191,7 @@ async function createConsultationReview(params) {
   if (existingReview) {
     throw { status: 400, message: "Ya has publicado una rese\xF1a para esta consulta." };
   }
-  const reviewId = `rev_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+  const reviewId = `rev_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO reviews (
@@ -2173,10 +2255,10 @@ async function autoExpireConsultations() {
   }
   return { expiredCount, completedCount };
 }
-var import_crypto7, ACCEPT_TIMEOUT_MS, RECONNECT_GRACE_PERIOD_MS;
+var import_crypto8, ACCEPT_TIMEOUT_MS, RECONNECT_GRACE_PERIOD_MS;
 var init_consultationService = __esm({
   "src/services/consultationService.ts"() {
-    import_crypto7 = __toESM(require("crypto"), 1);
+    import_crypto8 = __toESM(require("crypto"), 1);
     init_database();
     ACCEPT_TIMEOUT_MS = 15 * 60 * 1e3;
     RECONNECT_GRACE_PERIOD_MS = 3 * 60 * 1e3;
@@ -2193,8 +2275,8 @@ module.exports = __toCommonJS(server_exports);
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_express = __toESM(require("express"), 1);
 var import_cookie_parser = __toESM(require("cookie-parser"), 1);
-var import_path4 = __toESM(require("path"), 1);
-var import_fs5 = __toESM(require("fs"), 1);
+var import_path5 = __toESM(require("path"), 1);
+var import_fs6 = __toESM(require("fs"), 1);
 var import_vite = require("vite");
 var import_genai = require("@google/genai");
 var import_livekit_server_sdk = require("livekit-server-sdk");
@@ -2617,12 +2699,28 @@ function mapRowToUserSessionData(row) {
     } catch {
     }
   }
+  let parsedPrivacy;
+  if (row.privacy_settings_json) {
+    try {
+      parsedPrivacy = JSON.parse(row.privacy_settings_json);
+    } catch {
+    }
+  }
   return {
     id: row.id,
     name: row.name,
     lastName: row.last_name || void 0,
     email: row.email,
     emailVerified: !!row.email_verified,
+    birthDate: row.birth_date || void 0,
+    accountStatus: row.account_status || "active",
+    privacySettings: parsedPrivacy || {
+      privateProfile: !!row.is_private,
+      whoCanMessage: "everyone",
+      whoCanComment: "everyone",
+      showActivityStatus: true,
+      showFollowersList: true
+    },
     authProvider: row.auth_provider || "email",
     googleLinked: !!row.google_sub,
     appleLinked: !!row.apple_sub,
@@ -2669,6 +2767,28 @@ function detectDeviceMeta(userAgent, explicitPlatform) {
 function hashToken(rawToken) {
   return import_crypto.default.createHash("sha256").update(rawToken).digest("hex");
 }
+async function recordAuditLog(params) {
+  try {
+    const db = await getDb();
+    const id = `aud_${Date.now()}_${import_crypto.default.randomBytes(4).toString("hex")}`;
+    await db.run(
+      `INSERT INTO activity_audit_logs (id, user_id, action, target_type, target_id, ip, user_agent, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        params.userId || null,
+        params.action,
+        params.targetType || null,
+        params.targetId || null,
+        params.ip || null,
+        params.userAgent ? String(params.userAgent).slice(0, 500) : null,
+        params.metadata ? JSON.stringify(params.metadata) : null,
+        (/* @__PURE__ */ new Date()).toISOString()
+      ]
+    );
+  } catch {
+  }
+}
 async function registerUser(params) {
   const db = await getDb();
   const name = (params.name || "").trim();
@@ -2709,11 +2829,15 @@ async function registerUser(params) {
     biometricEnabled: params.preferences?.biometricEnabled ?? false,
     rememberLastAccount: params.preferences?.rememberLastAccount ?? true
   });
+  const safeGender = ["female", "male", "neutral"].includes(String(params.gender || "")) ? String(params.gender) : "unspecified";
+  const initialAvatar = getDefaultAvatarForGender(safeGender);
+  const birthDate = params.birthDate ? String(params.birthDate).trim().slice(0, 32) : null;
   await db.run(`
     INSERT INTO users (
       id, name, last_name, email, email_verified, password_hash, role, avatar, handle,
-      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?)
+      coins_balance, is_age_verified, last_login_at, preferences_json, auth_provider,
+      birth_date, gender, account_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 1, ?, ?, 'email', ?, ?, 'active', ?, ?)
   `, [
     userId,
     name,
@@ -2721,10 +2845,12 @@ async function registerUser(params) {
     email,
     passwordHash,
     safeRole,
-    DEFAULT_AVATAR,
+    initialAvatar,
     handle,
     now,
     prefsJson,
+    birthDate,
+    safeGender,
     now,
     now
   ]);
@@ -2897,11 +3023,15 @@ async function loginUser(params) {
     }
     throw { status: 401, message: "Credenciales incorrectas. Verifique su correo y contrase\xF1a." };
   }
+  if (row.account_status === "suspended" || row.account_status === "deleted") {
+    throw { status: 403, message: "Esta cuenta se encuentra desactivada o suspendida." };
+  }
   await db.run("DELETE FROM login_attempts WHERE identifier = ?", [rateLimitIdentifier]);
   const nowIso = now.toISOString();
   await db.run("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?", [nowIso, nowIso, row.id]);
   const updatedRow = await db.get("SELECT * FROM users WHERE id = ?", [row.id]);
   const sessionToken = await createSession(row.id, params.userAgent, params.ip, params.platform);
+  await recordAuditLog({ userId: row.id, action: "login", ip: params.ip, userAgent: params.userAgent });
   return { user: mapRowToUserSessionData(updatedRow || row), sessionToken };
 }
 async function createSession(userId, userAgent, ip, explicitPlatform) {
@@ -2926,28 +3056,42 @@ async function createSession(userId, userAgent, ip, explicitPlatform) {
   ]);
   return sessionToken;
 }
-async function getSessionUser(sessionToken) {
-  if (!sessionToken || typeof sessionToken !== "string") return null;
+async function getSessionUserWithRenewal(sessionToken) {
+  if (!sessionToken || typeof sessionToken !== "string") return { user: null, renewed: false };
   const db = await getDb();
   const session = await db.get(
     "SELECT user_id, expires_at FROM sessions WHERE id = ?",
     [sessionToken]
   );
-  if (!session) return null;
+  if (!session) return { user: null, renewed: false };
   const now = /* @__PURE__ */ new Date();
   const expiresAt = new Date(session.expires_at);
   if (expiresAt <= now) {
     await db.run("DELETE FROM sessions WHERE id = ?", [sessionToken]);
-    return null;
+    return { user: null, renewed: false };
   }
   const row = await db.get("SELECT * FROM users WHERE id = ?", [session.user_id]);
-  if (!row) {
+  if (!row || row.account_status === "suspended" || row.account_status === "deleted") {
     await db.run("DELETE FROM sessions WHERE id = ?", [sessionToken]);
-    return null;
+    return { user: null, renewed: false };
   }
-  db.run("UPDATE sessions SET last_active_at = ? WHERE id = ?", [now.toISOString(), sessionToken]).catch(() => {
-  });
-  return mapRowToUserSessionData(row);
+  const msRemaining = expiresAt.getTime() - now.getTime();
+  const renewThresholdMs = 330 * 24 * 60 * 60 * 1e3;
+  let renewed = false;
+  if (msRemaining < renewThresholdMs) {
+    const nextExpires = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1e3).toISOString();
+    db.run("UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE id = ?", [
+      now.toISOString(),
+      nextExpires,
+      sessionToken
+    ]).catch(() => {
+    });
+    renewed = true;
+  } else {
+    db.run("UPDATE sessions SET last_active_at = ? WHERE id = ?", [now.toISOString(), sessionToken]).catch(() => {
+    });
+  }
+  return { user: mapRowToUserSessionData(row), renewed };
 }
 async function logoutUser(sessionToken) {
   if (!sessionToken) return;
@@ -2987,7 +3131,47 @@ async function revokeUserSessionByPublicId(userId, publicId, currentToken) {
 async function revokeOtherUserSessions(userId, currentToken) {
   const db = await getDb();
   const result = await db.run("DELETE FROM sessions WHERE user_id = ? AND id != ?", [userId, currentToken]);
+  await recordAuditLog({ userId, action: "revoke_other_sessions", metadata: { revoked: result.changes || 0 } });
   return result.changes || 0;
+}
+async function revokeAllUserSessions(userId) {
+  const db = await getDb();
+  const result = await db.run("DELETE FROM sessions WHERE user_id = ?", [userId]);
+  await db.run("UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE user_id = ?", [
+    (/* @__PURE__ */ new Date()).toISOString(),
+    userId
+  ]).catch(() => {
+  });
+  await recordAuditLog({ userId, action: "revoke_all_sessions", metadata: { revoked: result.changes || 0 } });
+  return result.changes || 0;
+}
+async function updateUserPrivacySettings(userId, privacy) {
+  const db = await getDb();
+  const row = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  if (!row) throw { status: 404, message: "Usuario no encontrado." };
+  let currentPrivacy = {
+    privateProfile: !!row.is_private,
+    whoCanMessage: "everyone",
+    whoCanComment: "everyone",
+    showActivityStatus: true,
+    showFollowersList: true
+  };
+  if (row.privacy_settings_json) {
+    try {
+      currentPrivacy = { ...currentPrivacy, ...JSON.parse(row.privacy_settings_json) };
+    } catch {
+    }
+  }
+  const merged = { ...currentPrivacy, ...privacy };
+  const isPrivateFlag = merged.privateProfile !== void 0 ? merged.privateProfile ? 1 : 0 : row.is_private;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.run(
+    "UPDATE users SET privacy_settings_json = ?, is_private = ?, updated_at = ? WHERE id = ?",
+    [JSON.stringify(merged), isPrivateFlag, now, userId]
+  );
+  await recordAuditLog({ userId, action: "privacy_updated" });
+  const updated = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
+  return mapRowToUserSessionData(updated);
 }
 async function updateUserPreferences(userId, prefs) {
   const db = await getDb();
@@ -3012,7 +3196,7 @@ async function updateUserPreferences(userId, prefs) {
   const updated = await db.get("SELECT * FROM users WHERE id = ?", [userId]);
   return mapRowToUserSessionData(updated);
 }
-async function changeUserPassword(userId, currentPassword, newPassword) {
+async function changeUserPassword(userId, currentPassword, newPassword, currentSessionToken) {
   const db = await getDb();
   if (!newPassword || newPassword.length < 8) {
     throw { status: 400, message: "La nueva contrase\xF1a debe tener al menos 8 caracteres." };
@@ -3032,6 +3216,12 @@ async function changeUserPassword(userId, currentPassword, newPassword) {
   }
   const nextHash = await import_bcryptjs2.default.hash(newPassword, 12);
   await db.run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", [nextHash, (/* @__PURE__ */ new Date()).toISOString(), userId]);
+  if (currentSessionToken) {
+    await db.run("DELETE FROM sessions WHERE user_id = ? AND id != ?", [userId, currentSessionToken]);
+  } else {
+    await db.run("DELETE FROM sessions WHERE user_id = ?", [userId]);
+  }
+  await recordAuditLog({ userId, action: "password_changed" });
 }
 async function createEmailVerification(userId, email) {
   const db = await getDb();
@@ -3142,19 +3332,25 @@ async function deleteUserAccount(userId) {
     } catch {
     }
   };
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   await safeDel("DELETE FROM sessions WHERE user_id = ?", [userId]);
+  await safeDel("UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE user_id = ?", [nowIso, userId]);
+  await safeDel("UPDATE media_assets SET is_deleted = 1, deleted_at = ? WHERE owner_id = ?", [nowIso, userId]);
   await safeDel("DELETE FROM webauthn_credentials WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM email_verification_tokens WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM password_reset_tokens WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM user_workspace_items WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM follows WHERE follower_id = ? OR following_id = ?", [userId, userId]);
   await safeDel("DELETE FROM post_likes WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM story_likes WHERE user_id = ?", [userId]);
+  await safeDel("DELETE FROM story_views WHERE viewer_id = ?", [userId]);
   await safeDel("DELETE FROM saved_posts WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM stories WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM profile_highlights WHERE user_id = ?", [userId]);
   await safeDel("DELETE FROM notifications WHERE user_id = ? OR actor_id = ?", [userId, userId]);
   await safeDel("DELETE FROM videos WHERE tarotista_id = ?", [userId]);
   await safeDel("DELETE FROM tarotista_profiles WHERE user_id = ?", [userId]);
+  await recordAuditLog({ userId: null, action: "account_deleted", targetType: "user", targetId: userId });
   await safeDel("DELETE FROM users WHERE id = ?", [userId]);
 }
 
@@ -3483,9 +3679,12 @@ async function attachUserMiddleware(req2, res, next) {
     const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : null;
     const token = cookieToken || headerToken || bearerToken;
     if (token) {
-      const user = await getSessionUser(token);
+      const { user, renewed } = await getSessionUserWithRenewal(token);
       req2.user = user;
       req2.sessionToken = token;
+      if (user && (renewed || !cookieToken)) {
+        setSessionCookie(res, token);
+      }
     } else {
       req2.user = null;
     }
@@ -3539,8 +3738,271 @@ function clearSessionCookie(res) {
 }
 
 // src/db/repo.ts
-var import_crypto4 = __toESM(require("crypto"), 1);
+var import_crypto5 = __toESM(require("crypto"), 1);
 init_database();
+
+// src/services/fcmPushService.ts
+var import_crypto4 = __toESM(require("crypto"), 1);
+var import_jose2 = require("jose");
+init_database();
+var DEFAULT_CATEGORIES = {
+  follows: true,
+  messages: true,
+  likes: true,
+  comments: true,
+  auras: true,
+  live: true,
+  consultations: true
+};
+var cachedAccessToken = null;
+function isFcmBackendConfigured() {
+  const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || "").trim();
+  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || "").trim();
+  const legacyServerKey = (process.env.FCM_SERVER_KEY || "").trim();
+  return Boolean(
+    projectId && clientEmail && privateKey && !projectId.includes("TU_") || legacyServerKey && !legacyServerKey.includes("TU_")
+  );
+}
+function getPublicFirebaseWebConfig() {
+  const apiKey = (process.env.FIREBASE_WEB_API_KEY || "").trim();
+  const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
+  const messagingSenderId = (process.env.FIREBASE_MESSAGING_SENDER_ID || "").trim();
+  const appId = (process.env.FIREBASE_APP_ID || "").trim();
+  const vapidKey = (process.env.FIREBASE_VAPID_KEY || "").trim();
+  const webClientReady = Boolean(apiKey && projectId && messagingSenderId && appId && !apiKey.includes("TU_"));
+  return {
+    fcmBackendConfigured: isFcmBackendConfigured(),
+    webClientReady,
+    vapidKey: webClientReady && vapidKey && !vapidKey.includes("TU_") ? vapidKey : void 0,
+    firebaseConfig: webClientReady ? {
+      apiKey,
+      authDomain: `${projectId}.firebaseapp.com`,
+      projectId,
+      messagingSenderId,
+      appId
+    } : void 0
+  };
+}
+async function getGoogleOAuthAccessToken() {
+  if (cachedAccessToken && cachedAccessToken.expiresAtMs > Date.now() + 6e4) {
+    return cachedAccessToken.token;
+  }
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || "").trim();
+  const rawPrivateKey = (process.env.FIREBASE_PRIVATE_KEY || "").trim().replace(/\\n/g, "\n");
+  if (!clientEmail || !rawPrivateKey || !rawPrivateKey.includes("BEGIN PRIVATE KEY")) {
+    return null;
+  }
+  try {
+    const key = await (0, import_jose2.importPKCS8)(rawPrivateKey, "RS256");
+    const nowSec = Math.floor(Date.now() / 1e3);
+    const assertion = await new import_jose2.SignJWT({
+      scope: "https://www.googleapis.com/auth/firebase.messaging"
+    }).setProtectedHeader({ alg: "RS256", typ: "JWT" }).setIssuer(clientEmail).setSubject(clientEmail).setAudience("https://oauth2.googleapis.com/token").setIssuedAt(nowSec).setExpirationTime(nowSec + 3600).sign(key);
+    const resp = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion
+      })
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data?.access_token) return null;
+    cachedAccessToken = {
+      token: data.access_token,
+      expiresAtMs: Date.now() + Number(data.expires_in || 3500) * 1e3
+    };
+    return data.access_token;
+  } catch (err) {
+    console.warn("[FCM Auth Warning]:", err?.message || err);
+    return null;
+  }
+}
+async function registerPushDevice(params) {
+  const db = await getDb();
+  const cleanToken = String(params.fcmToken || "").trim();
+  if (!cleanToken || cleanToken.length < 16) {
+    throw { status: 400, message: "Token de dispositivo push inv\xE1lido." };
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const platform = ["ios", "android", "web"].includes(String(params.platform || "").toLowerCase()) ? String(params.platform).toLowerCase() : "web";
+  const mergedCats = { ...DEFAULT_CATEGORIES, ...params.categories || {} };
+  const existing = await db.get("SELECT id FROM push_devices WHERE fcm_token = ?", [cleanToken]);
+  if (existing) {
+    await db.run(
+      `UPDATE push_devices
+       SET user_id = ?, platform = ?, device_name = COALESCE(?, device_name),
+           categories_json = ?, is_active = 1, updated_at = ?, last_seen_at = ?
+       WHERE id = ?`,
+      [
+        params.userId,
+        platform,
+        params.deviceName || null,
+        JSON.stringify(mergedCats),
+        now,
+        now,
+        existing.id
+      ]
+    );
+    return { id: existing.id };
+  }
+  const id = `pdev_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  await db.run(
+    `INSERT INTO push_devices (
+      id, user_id, fcm_token, platform, device_name, categories_json, is_active, created_at, updated_at, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    [
+      id,
+      params.userId,
+      cleanToken,
+      platform,
+      params.deviceName || null,
+      JSON.stringify(mergedCats),
+      now,
+      now,
+      now
+    ]
+  );
+  return { id };
+}
+async function unlinkPushDevice(params) {
+  const db = await getDb();
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (params.fcmToken) {
+    await db.run(
+      "UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE fcm_token = ?",
+      [now, params.fcmToken.trim()]
+    );
+  } else if (params.userId) {
+    await db.run(
+      "UPDATE push_devices SET is_active = 0, user_id = NULL, updated_at = ? WHERE user_id = ?",
+      [now, params.userId]
+    );
+  }
+}
+async function updateUserPushCategoryPreferences(userId, categories) {
+  const db = await getDb();
+  const row = await db.get("SELECT preferences_json FROM users WHERE id = ?", [userId]);
+  let prefs = {};
+  if (row?.preferences_json) {
+    try {
+      prefs = JSON.parse(row.preferences_json);
+    } catch {
+    }
+  }
+  const merged = {
+    ...DEFAULT_CATEGORIES,
+    ...prefs.notificationCategories || {},
+    ...categories
+  };
+  prefs.notificationCategories = merged;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.run("UPDATE users SET preferences_json = ?, updated_at = ? WHERE id = ?", [
+    JSON.stringify(prefs),
+    now,
+    userId
+  ]);
+  await db.run("UPDATE push_devices SET categories_json = ?, updated_at = ? WHERE user_id = ?", [
+    JSON.stringify(merged),
+    now,
+    userId
+  ]);
+  return merged;
+}
+async function sendPushNotificationToUser(params) {
+  if (!isFcmBackendConfigured() || !params.userId) return 0;
+  try {
+    const db = await getDb();
+    const userRow = await db.get("SELECT preferences_json FROM users WHERE id = ?", [params.userId]);
+    if (userRow?.preferences_json) {
+      try {
+        const prefs = JSON.parse(userRow.preferences_json);
+        if (prefs.pushNotifications === false) return 0;
+        if (prefs.notificationCategories && prefs.notificationCategories[params.category] === false) {
+          return 0;
+        }
+      } catch {
+      }
+    }
+    const devices = await db.query(
+      "SELECT id, fcm_token, categories_json FROM push_devices WHERE user_id = ? AND is_active = 1",
+      [params.userId]
+    );
+    if (!devices.length) return 0;
+    const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
+    const accessToken = await getGoogleOAuthAccessToken();
+    const legacyKey = (process.env.FCM_SERVER_KEY || "").trim();
+    let sent = 0;
+    for (const dev of devices) {
+      if (dev.categories_json) {
+        try {
+          const cats = JSON.parse(dev.categories_json);
+          if (cats[params.category] === false) continue;
+        } catch {
+        }
+      }
+      if (accessToken && projectId) {
+        const resp = await fetch(
+          `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              message: {
+                token: dev.fcm_token,
+                notification: { title: params.title, body: params.body },
+                webpush: {
+                  fcm_options: { link: params.url || "/" },
+                  notification: { icon: "/icon-192.png", badge: "/icon-192.png" }
+                },
+                data: {
+                  category: params.category,
+                  url: params.url || "/"
+                }
+              }
+            })
+          }
+        );
+        if (resp.ok) {
+          sent += 1;
+        } else if (resp.status === 404 || resp.status === 410) {
+          await db.run("UPDATE push_devices SET is_active = 0 WHERE id = ?", [dev.id]).catch(() => {
+          });
+        }
+      } else if (legacyKey) {
+        const resp = await fetch("https://fcm.googleapis.com/fcm/send", {
+          method: "POST",
+          headers: {
+            Authorization: `key=${legacyKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            to: dev.fcm_token,
+            notification: {
+              title: params.title,
+              body: params.body,
+              icon: "/icon-192.png",
+              click_action: params.url || "/"
+            },
+            data: { category: params.category, url: params.url || "/" }
+          })
+        });
+        if (resp.ok) sent += 1;
+      }
+    }
+    return sent;
+  } catch (err) {
+    console.warn("[FCM Send Warning]:", err?.message || err);
+    return 0;
+  }
+}
+
+// src/db/repo.ts
 function mapVideoRow(r) {
   return {
     id: r.id,
@@ -3667,7 +4129,7 @@ async function createPost(params) {
       return { post: mapVideoRow(existing), wasExisting: true };
     }
   }
-  const id = `vid_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const id = `vid_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const isPrem = !!params.isPremium;
   const price = isPrem && typeof params.priceCoins === "number" && params.priceCoins > 0 ? Math.floor(params.priceCoins) : null;
@@ -3956,7 +4418,7 @@ async function addPostLike(videoId, userId) {
   }
   const existing = await db.get("SELECT id FROM post_likes WHERE video_id = ? AND user_id = ?", [videoId, userId]);
   if (!existing) {
-    const likeId = `like_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const likeId = `like_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO post_likes (id, video_id, user_id, created_at) VALUES (?, ?, ?, ?)", [
       likeId,
       videoId,
@@ -4019,7 +4481,7 @@ async function createComment(params) {
     finalParentId = parent.parent_id ? parent.parent_id : parent.id;
     parentAuthorId = parent.author_id;
   }
-  const commentId = `cmt_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const commentId = `cmt_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(`
     INSERT INTO comments (id, video_id, author_id, author_name, author_avatar, parent_id, content, is_deleted, created_at, updated_at)
@@ -4212,7 +4674,7 @@ async function followUser(followerId, rawFollowingId) {
   }
   const existing = await db.get("SELECT id FROM follows WHERE follower_id = ? AND following_id = ?", [followerId, followingId]);
   if (!existing) {
-    const followId = `flw_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const followId = `flw_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     try {
       await db.run("INSERT INTO follows (id, follower_id, following_id, created_at) VALUES (?, ?, ?, ?)", [
         followId,
@@ -4356,7 +4818,7 @@ async function savePost(userId, videoId) {
   }
   const existing = await db.get("SELECT id FROM saved_posts WHERE user_id = ? AND video_id = ?", [userId, videoId]);
   if (!existing) {
-    const saveId = `sav_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const saveId = `sav_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO saved_posts (id, user_id, video_id, created_at) VALUES (?, ?, ?, ?)", [
       saveId,
       userId,
@@ -4388,7 +4850,7 @@ async function getUserSavedPosts(userId) {
 }
 async function createStory(params) {
   const db = await getDb();
-  const storyId = `sty_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const storyId = `sty_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = /* @__PURE__ */ new Date();
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1e3).toISOString();
@@ -4555,6 +5017,82 @@ async function getUserArchivedStories(userId) {
     hasLiked: false
   }));
 }
+async function registerMediaAsset(params) {
+  const db = await getDb();
+  const id = `med_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
+  await db.run(
+    `INSERT INTO media_assets (
+      id, owner_id, entity_type, entity_id, storage_provider, cloudinary_public_id, folder,
+      url, thumbnail_url, resource_type, mime_type, bytes, width, height, duration_sec,
+      access_mode, is_deleted, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
+      id,
+      params.ownerId,
+      params.entityType || "post",
+      params.entityId || null,
+      params.storageProvider,
+      params.cloudinaryPublicId || null,
+      params.folder || null,
+      params.url,
+      params.thumbnailUrl || null,
+      params.resourceType,
+      params.mimeType || null,
+      params.bytes || 0,
+      params.width || null,
+      params.height || null,
+      params.durationSec || null,
+      params.accessMode || "public",
+      (/* @__PURE__ */ new Date()).toISOString()
+    ]
+  );
+  return id;
+}
+async function restoreArchivedStory(storyId, userId) {
+  const db = await getDb();
+  const row = await db.get("SELECT * FROM stories WHERE id = ?", [storyId]);
+  if (!row) {
+    throw { status: 404, message: "Historia no encontrada en tu archivo." };
+  }
+  if (row.user_id !== userId) {
+    throw { status: 403, message: "Solo el propietario puede recuperar esta historia." };
+  }
+  const now = /* @__PURE__ */ new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1e3);
+  await db.run(
+    `UPDATE stories SET created_at = ?, expires_at = ?, is_deleted = 0, deleted_at = NULL WHERE id = ?`,
+    [now.toISOString(), expiresAt.toISOString(), storyId]
+  );
+  return {
+    id: row.id,
+    userId: row.user_id,
+    userName: row.user_name,
+    userAvatar: row.user_avatar || "/avatars/kabaly-spirit.jpg",
+    mediaUrl: row.media_url,
+    mediaType: row.media_type,
+    caption: row.caption || void 0,
+    createdAt: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+    viewsCount: 0,
+    likesCount: 0,
+    hasViewed: false,
+    hasLiked: false
+  };
+}
+async function permanentlyDeleteStory(storyId, userId, isAdmin) {
+  const db = await getDb();
+  const story = await db.get("SELECT * FROM stories WHERE id = ?", [storyId]);
+  if (!story) {
+    throw { status: 404, message: "Historia no encontrada." };
+  }
+  if (story.user_id !== userId && !isAdmin) {
+    throw { status: 403, message: "No tienes permiso para eliminar definitivamente esta historia." };
+  }
+  await db.run("DELETE FROM story_views WHERE story_id = ?", [storyId]);
+  await db.run("DELETE FROM story_likes WHERE story_id = ?", [storyId]);
+  await db.run("DELETE FROM stories WHERE id = ?", [storyId]);
+  return { success: true };
+}
 async function getStoryById(storyId, currentUserId) {
   const db = await getDb();
   const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -4607,7 +5145,7 @@ async function recordStoryView(storyId, userId, userName, userAvatar) {
   }
   const existing = await db.get("SELECT id FROM story_views WHERE story_id = ? AND user_id = ?", [storyId, userId]);
   if (!existing) {
-    const viewId = `stv_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const viewId = `stv_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO story_views (id, story_id, user_id, user_name, user_avatar, viewed_at) VALUES (?, ?, ?, ?, ?, ?)", [
       viewId,
       storyId,
@@ -4661,7 +5199,7 @@ async function getOrCreateConversation(currentUserId, targetUserId) {
   );
   const now = (/* @__PURE__ */ new Date()).toISOString();
   if (!convRow) {
-    const convId = `conv_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const convId = `conv_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     try {
       await db.run(
         "INSERT INTO conversations (id, user_a_id, user_b_id, last_message_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -4920,7 +5458,7 @@ async function sendChatMessage(params) {
     throw { status: 400, message: "El mensaje no puede exceder los 2000 caracteres." };
   }
   const cleanContent = rawText.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "").replace(/<[^>]+>/g, "").trim();
-  const msgId = `msg_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const msgId = `msg_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO messages (
@@ -4989,7 +5527,7 @@ async function blockUser(blockerId, targetUserId) {
   if (!target) {
     throw { status: 404, message: "Usuario no encontrado." };
   }
-  const blockId = `blk_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const blockId = `blk_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     "INSERT OR IGNORE INTO user_blocks (id, blocker_id, blocked_id, created_at) VALUES (?, ?, ?, ?)",
@@ -5032,7 +5570,7 @@ async function reportMessage(params) {
   if (!conv || conv.user_a_id !== params.reporterId && conv.user_b_id !== params.reporterId) {
     throw { status: 403, message: "No autorizado para reportar este mensaje." };
   }
-  const reportId = `mrp_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const reportId = `mrp_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     `INSERT INTO message_reports (
@@ -5078,7 +5616,7 @@ async function getReportedMessages(adminUserId) {
 }
 async function createChatAttachment(params) {
   const db = await getDb();
-  const attachId = `att_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const attachId = `att_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run(
     "INSERT INTO chat_attachments (id, user_id, filename, original_name, mime_type, size, is_claimed, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
@@ -5121,7 +5659,7 @@ async function getTotalUnreadMessagesCount(userId) {
 async function createNotification(params) {
   if (!params.userId || params.userId === params.actorId) return;
   const db = await getDb();
-  const id = `not_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const id = `not_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   await db.run(
     `INSERT INTO notifications (id, user_id, actor_id, actor_name, actor_avatar, type, reference_id, message, is_read, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
@@ -5137,6 +5675,24 @@ async function createNotification(params) {
       (/* @__PURE__ */ new Date()).toISOString()
     ]
   );
+  const catMap = {
+    follow: "follows",
+    like: "likes",
+    comment: "comments",
+    message: "messages",
+    live: "live",
+    consultation: "consultations",
+    gift: "auras"
+  };
+  const pushCat = catMap[String(params.type)] || "likes";
+  sendPushNotificationToUser({
+    userId: params.userId,
+    category: pushCat,
+    title: "KABALY \u2726",
+    body: params.message,
+    url: "/"
+  }).catch(() => {
+  });
 }
 async function getUserNotifications(userId, limit = 40) {
   const db = await getDb();
@@ -5194,7 +5750,7 @@ async function getUserHighlights(userId) {
 }
 async function createProfileHighlight(params) {
   const db = await getDb();
-  const id = `hl_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+  const id = `hl_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const safeTitle = (params.title || "Aura").trim().slice(0, 32);
   const safeMedia = (params.mediaUrl || "").trim();
@@ -5244,7 +5800,7 @@ async function toggleCommentLike(commentId, userId) {
     await db.run("DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?", [commentId, userId]);
     isLiked = false;
   } else {
-    const id = `cml_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+    const id = `cml_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
     await db.run("INSERT INTO comment_likes (id, comment_id, user_id, created_at) VALUES (?, ?, ?, ?)", [
       id,
       commentId,
@@ -5342,7 +5898,7 @@ async function applyForTarotistaKyc(userId, params) {
   const safePriceEur = Number((safePriceCoins * 0.1).toFixed(2));
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const existing = await db.get("SELECT id FROM tarotista_profiles WHERE user_id = ?", [userId]);
-  let profileId = existing ? existing.id : `tar_${Date.now()}_${import_crypto4.default.randomBytes(3).toString("hex")}`;
+  let profileId = existing ? existing.id : `tar_${Date.now()}_${import_crypto5.default.randomBytes(3).toString("hex")}`;
   if (existing) {
     await db.run(
       `UPDATE tarotista_profiles
@@ -5449,7 +6005,7 @@ async function togglePinComment(commentId, userId, isAdmin = false) {
 var import_multer = __toESM(require("multer"), 1);
 var import_path2 = __toESM(require("path"), 1);
 var import_fs2 = __toESM(require("fs"), 1);
-var import_crypto5 = __toESM(require("crypto"), 1);
+var import_crypto6 = __toESM(require("crypto"), 1);
 function resolvePersistentDir(folderName) {
   const hostingerConfig = import_path2.default.resolve(process.cwd(), "../../../config");
   if (import_fs2.default.existsSync(hostingerConfig)) {
@@ -5467,7 +6023,7 @@ var storage = import_multer.default.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = import_path2.default.extname(file.originalname).toLowerCase();
-    const uniqueSuffix = `${Date.now()}_${import_crypto5.default.randomBytes(6).toString("hex")}`;
+    const uniqueSuffix = `${Date.now()}_${import_crypto6.default.randomBytes(6).toString("hex")}`;
     cb(null, `media_${uniqueSuffix}${ext}`);
   }
 });
@@ -5510,7 +6066,7 @@ var privateChatStorage = import_multer.default.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = import_path2.default.extname(file.originalname).toLowerCase();
-    const uniqueSuffix = `${Date.now()}_${import_crypto5.default.randomBytes(8).toString("hex")}`;
+    const uniqueSuffix = `${Date.now()}_${import_crypto6.default.randomBytes(8).toString("hex")}`;
     cb(null, `chat_att_${uniqueSuffix}${ext}`);
   }
 });
@@ -5604,7 +6160,7 @@ var initialGifts = [
 
 // src/services/stripeService.ts
 var import_stripe = __toESM(require("stripe"), 1);
-var import_crypto6 = __toESM(require("crypto"), 1);
+var import_crypto7 = __toESM(require("crypto"), 1);
 init_database();
 var STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || "";
 var STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || "";
@@ -5751,8 +6307,8 @@ async function createCoinOrderAndCheckoutSession(params) {
     throw { status: 422, message: limitCheck.reason };
   }
   const now = /* @__PURE__ */ new Date();
-  const orderId = `ord_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
-  const orderNumber = `KB-${Date.now().toString().slice(-6)}-${import_crypto6.default.randomBytes(2).toString("hex").toUpperCase()}`;
+  const orderId = `ord_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
+  const orderNumber = `KB-${Date.now().toString().slice(-6)}-${import_crypto7.default.randomBytes(2).toString("hex").toUpperCase()}`;
   const expiresAt = new Date(now.getTime() + 30 * 60 * 1e3);
   await db.run(
     `INSERT INTO coin_orders (
@@ -5773,7 +6329,7 @@ async function createCoinOrderAndCheckoutSession(params) {
       expiresAt.toISOString()
     ]
   );
-  let sessionId = `sess_${Date.now()}_${import_crypto6.default.randomBytes(6).toString("hex")}`;
+  let sessionId = `sess_${Date.now()}_${import_crypto7.default.randomBytes(6).toString("hex")}`;
   let checkoutUrl = `${params.originUrl}/wallet?order_id=${orderId}&session_id=${sessionId}`;
   if (stripeClient && STRIPE_SECRET_KEY.startsWith("sk_test_")) {
     try {
@@ -5978,7 +6534,7 @@ async function processStripeWebhookEvent(rawEvent) {
         order.user_id
       ]
     );
-    const ledgerId = `tx_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+    const ledgerId = `tx_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
     const desc = isLatePayment ? `Recarga tard\xEDa confirmada: ${order.coins} monedas (${order.package_name} #${order.order_number})` : `Recarga de monedas: ${order.coins} monedas (${order.package_name} #${order.order_number})`;
     await db.run(
       `INSERT INTO ledger (
@@ -6054,7 +6610,7 @@ async function processStripeWebhookEvent(rawEvent) {
          WHERE id = ?`,
         [newBalance, coinsDeducted, requiresManualReview ? 1 : 0, now, order.user_id]
       );
-      const compLedgerId = `comp_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+      const compLedgerId = `comp_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT INTO ledger (
           id, user_id, type, amount_coins, amount_cents, amount_eur,
@@ -6072,7 +6628,7 @@ async function processStripeWebhookEvent(rawEvent) {
           now
         ]
       );
-      const disputeId = `rfd_${Date.now()}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
+      const disputeId = `rfd_${Date.now()}_${import_crypto7.default.randomBytes(4).toString("hex")}`;
       await db.run(
         `INSERT OR IGNORE INTO refund_disputes (
           id, order_id, user_id, stripe_refund_id, amount_cents,
@@ -6211,7 +6767,7 @@ async function updateUserSpendingLimits(userId, dailyEur, weeklyEur) {
 init_consultationService();
 
 // src/services/giftAndUnlockService.ts
-var import_crypto8 = __toESM(require("crypto"), 1);
+var import_crypto9 = __toESM(require("crypto"), 1);
 init_database();
 async function getGiftCatalog() {
   const db = await getDb();
@@ -6368,8 +6924,8 @@ async function sendStreamGift(params) {
   }
   const platformFee = Math.round(costCoins * (commissionPercentage / 100));
   const tarotistaEarnings = costCoins - platformFee;
-  const txId = `tx_gift_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
-  const eventId = `evt_gift_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
+  const txId = `tx_gift_${Date.now()}_${import_crypto9.default.randomBytes(4).toString("hex")}`;
+  const eventId = `evt_gift_${Date.now()}_${import_crypto9.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run("BEGIN TRANSACTION");
   try {
@@ -6609,7 +7165,7 @@ async function unlockExclusivePost(params) {
   }
   const platformFee = Math.round(priceCoins * (commissionPercentage / 100));
   const tarotistaEarnings = priceCoins - platformFee;
-  const unlockId = `unl_${Date.now()}_${import_crypto8.default.randomBytes(4).toString("hex")}`;
+  const unlockId = `unl_${Date.now()}_${import_crypto9.default.randomBytes(4).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.run("BEGIN TRANSACTION");
   try {
@@ -6928,7 +7484,7 @@ async function withdrawPost(params) {
 
 // src/services/cloudinaryService.ts
 var import_fs3 = __toESM(require("fs"), 1);
-var import_crypto9 = __toESM(require("crypto"), 1);
+var import_crypto10 = __toESM(require("crypto"), 1);
 var import_cloudinary = require("cloudinary");
 var CLOUDINARY_ROOT_FOLDER = "kabaly";
 var VALID_CATEGORIES = /* @__PURE__ */ new Set([
@@ -6999,7 +7555,7 @@ async function uploadFileToCloudinary(localFilePath, options) {
   configureSdk(config);
   const safeCategory = normalizeKabalyCategory(options.category);
   const folder = getKabalyFolderPath(safeCategory);
-  const uniqueSuffix = `${Date.now()}_${import_crypto9.default.randomBytes(5).toString("hex")}`;
+  const uniqueSuffix = `${Date.now()}_${import_crypto10.default.randomBytes(5).toString("hex")}`;
   const publicId = `${folder}/${safeCategory}_${uniqueSuffix}`;
   const resourceType = options.isVideo ? "video" : "image";
   const stat = await import_fs3.default.promises.stat(localFilePath).catch(() => null);
@@ -7133,7 +7689,7 @@ function generateSignedUploadParams(options) {
   const safeCategory = normalizeKabalyCategory(options.category);
   const folder = getKabalyFolderPath(safeCategory);
   const timestamp = Math.floor(Date.now() / 1e3);
-  const uniqueSuffix = `${Date.now()}_${import_crypto9.default.randomBytes(5).toString("hex")}`;
+  const uniqueSuffix = `${Date.now()}_${import_crypto10.default.randomBytes(5).toString("hex")}`;
   const publicId = `${folder}/${safeCategory}_${uniqueSuffix}`;
   const resourceType = options.resourceType || "auto";
   const paramsToSign = {
@@ -7972,6 +8528,200 @@ async function sendKabalyEmail(payload) {
   return { success: true, simulated: true, messageId: `sim_${Date.now()}` };
 }
 
+// src/services/backupService.ts
+var import_fs5 = __toESM(require("fs"), 1);
+var import_path4 = __toESM(require("path"), 1);
+var import_crypto11 = __toESM(require("crypto"), 1);
+init_database();
+function resolvePersistentBackupDir() {
+  if (process.env.KABALY_BACKUP_DIR) {
+    const custom = import_path4.default.resolve(process.env.KABALY_BACKUP_DIR);
+    import_fs5.default.mkdirSync(custom, { recursive: true });
+    return custom;
+  }
+  const hostingerConfig = import_path4.default.resolve(process.cwd(), "..", "..", "..", "config");
+  if (import_fs5.default.existsSync(hostingerConfig)) {
+    const dir = import_path4.default.join(hostingerConfig, "backups");
+    import_fs5.default.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  const localDir = import_path4.default.join(process.cwd(), "private_storage", "backups");
+  import_fs5.default.mkdirSync(localDir, { recursive: true });
+  return localDir;
+}
+var BACKUPS_DIR = resolvePersistentBackupDir();
+var CRITICAL_TABLES = [
+  "users",
+  "tarotista_profiles",
+  "sessions",
+  "follows",
+  "videos",
+  "stories",
+  "story_views",
+  "story_likes",
+  "profile_highlights",
+  "comments",
+  "post_likes",
+  "saved_posts",
+  "conversations",
+  "messages",
+  "chat_attachments",
+  "notifications",
+  "push_devices",
+  "media_assets",
+  "live_streams",
+  "live_stream_likes",
+  "live_stream_aura_stats",
+  "live_stream_participants",
+  "ledger",
+  "coin_orders",
+  "consultations",
+  "user_blocks",
+  "reports",
+  "activity_audit_logs",
+  "schema_migrations"
+];
+async function createDatabaseBackup(reason = "scheduled") {
+  const db = await getDb();
+  const status = getDbStatus();
+  const data = {};
+  const rowCounts = {};
+  for (const table of CRITICAL_TABLES) {
+    try {
+      const rows = await db.query(`SELECT * FROM ${table}`);
+      data[table] = rows;
+      rowCounts[table] = rows.length;
+    } catch {
+    }
+  }
+  const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+  const payloadJson = JSON.stringify(data);
+  const checksumSha256 = import_crypto11.default.createHash("sha256").update(payloadJson).digest("hex");
+  const envelope = {
+    version: "1.0",
+    reason,
+    createdAt,
+    dbClient: status.client,
+    checksumSha256,
+    tableCount: Object.keys(data).length,
+    rowCounts,
+    data
+  };
+  const serialized = JSON.stringify(envelope, null, 2);
+  const safeTs = createdAt.replace(/[:.]/g, "-");
+  const filename = `kabaly_backup_${safeTs}_${reason}.json`;
+  const filePath = import_path4.default.join(BACKUPS_DIR, filename);
+  await import_fs5.default.promises.writeFile(filePath, serialized, "utf8");
+  await import_fs5.default.promises.writeFile(import_path4.default.join(BACKUPS_DIR, "kabaly_backup_latest.json"), serialized, "utf8");
+  await pruneOldBackups(14);
+  return {
+    filename,
+    filePath,
+    createdAt,
+    sizeBytes: Buffer.byteLength(serialized),
+    checksumSha256,
+    tableCount: Object.keys(data).length,
+    rowCounts
+  };
+}
+async function verifyDatabaseBackup(filenameOrPath) {
+  const targetPath = filenameOrPath ? import_path4.default.isAbsolute(filenameOrPath) ? filenameOrPath : import_path4.default.join(BACKUPS_DIR, import_path4.default.basename(filenameOrPath)) : import_path4.default.join(BACKUPS_DIR, "kabaly_backup_latest.json");
+  try {
+    const raw = await import_fs5.default.promises.readFile(targetPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.data) {
+      return {
+        valid: false,
+        filename: import_path4.default.basename(targetPath),
+        checksumMatch: false,
+        tableCount: 0,
+        rowCounts: {},
+        error: "Estructura de copia de seguridad inv\xE1lida."
+      };
+    }
+    let checksumMatch = true;
+    if (parsed.checksumSha256) {
+      const computed = import_crypto11.default.createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex");
+      checksumMatch = computed === parsed.checksumSha256;
+    }
+    const hasUsers = Array.isArray(parsed.data.users);
+    const rowCounts = parsed.rowCounts || parsed.counts || {};
+    return {
+      valid: Boolean(checksumMatch && hasUsers),
+      filename: import_path4.default.basename(targetPath),
+      checksumMatch,
+      tableCount: Object.keys(parsed.data).length,
+      rowCounts
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      filename: import_path4.default.basename(targetPath),
+      checksumMatch: false,
+      tableCount: 0,
+      rowCounts: {},
+      error: err?.message || "No se pudo leer la copia de seguridad."
+    };
+  }
+}
+async function listDatabaseBackups() {
+  try {
+    const files = await import_fs5.default.promises.readdir(BACKUPS_DIR);
+    const items = [];
+    for (const f of files) {
+      if (!f.endsWith(".json")) continue;
+      const st = await import_fs5.default.promises.stat(import_path4.default.join(BACKUPS_DIR, f));
+      items.push({
+        filename: f,
+        sizeBytes: st.size,
+        updatedAt: st.mtime.toISOString()
+      });
+    }
+    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  } catch {
+    return [];
+  }
+}
+async function pruneOldBackups(keepCount) {
+  try {
+    const all = (await listDatabaseBackups()).filter(
+      (b) => b.filename.startsWith("kabaly_backup_") && b.filename !== "kabaly_backup_latest.json"
+    );
+    if (all.length <= keepCount) return;
+    for (const old of all.slice(keepCount)) {
+      await import_fs5.default.promises.unlink(import_path4.default.join(BACKUPS_DIR, old.filename)).catch(() => {
+      });
+    }
+  } catch {
+  }
+}
+var backupIntervalStarted = false;
+function startAutomatedBackupSchedule() {
+  if (backupIntervalStarted || process.env.NODE_ENV === "test") return;
+  backupIntervalStarted = true;
+  setTimeout(async () => {
+    try {
+      const existing = await listDatabaseBackups();
+      const latest = existing[0];
+      const twelveHoursMs = 12 * 60 * 60 * 1e3;
+      if (!latest || Date.now() - new Date(latest.updatedAt).getTime() > twelveHoursMs) {
+        const res = await createDatabaseBackup("auto_startup");
+        const check = await verifyDatabaseBackup(res.filename);
+        console.log(`[Backup] Copia autom\xE1tica verificada (${check.valid ? "OK" : "WARN"}): ${res.filename}`);
+      }
+    } catch (err) {
+      console.warn("[Backup Startup Warning]:", err?.message || err);
+    }
+  }, 15e3).unref?.();
+  setInterval(async () => {
+    try {
+      const res = await createDatabaseBackup("auto_12h");
+      await verifyDatabaseBackup(res.filename);
+    } catch {
+    }
+  }, 12 * 60 * 60 * 1e3).unref?.();
+}
+
 // server.ts
 if (process.env.NODE_ENV !== "test" && !process.env.TEST_RUN) {
   import_dotenv.default.config();
@@ -8038,9 +8788,9 @@ async function createServerApp() {
   app.use(import_express.default.urlencoded({ extended: true }));
   app.use((0, import_cookie_parser.default)());
   app.use(attachUserMiddleware);
-  const localUploadsDir = import_path4.default.join(process.cwd(), "uploads");
-  if (!import_fs5.default.existsSync(localUploadsDir)) {
-    import_fs5.default.mkdirSync(localUploadsDir, { recursive: true });
+  const localUploadsDir = import_path5.default.join(process.cwd(), "uploads");
+  if (!import_fs6.default.existsSync(localUploadsDir)) {
+    import_fs6.default.mkdirSync(localUploadsDir, { recursive: true });
   }
   app.use("/uploads", import_express.default.static(UPLOADS_DIR));
   if (localUploadsDir !== UPLOADS_DIR) {
@@ -8081,12 +8831,14 @@ async function createServerApp() {
   });
   app.post("/api/auth/register", async (req2, res) => {
     try {
-      const { name, lastName, email, password, role, isAgeVerified, preferences, platform } = req2.body;
+      const { name, lastName, email, password, birthDate, gender, role, isAgeVerified, preferences, platform } = req2.body;
       const { user, sessionToken, verificationCode, verificationToken } = await registerUser({
         name,
         lastName,
         email,
         password,
+        birthDate,
+        gender,
         role,
         isAgeVerified: !!isAgeVerified,
         preferences,
@@ -8328,8 +9080,8 @@ async function createServerApp() {
   app.post("/api/auth/change-password", requireAuth, async (req2, res) => {
     try {
       const { currentPassword, newPassword } = req2.body || {};
-      await changeUserPassword(req2.user.id, currentPassword, newPassword);
-      res.json({ success: true, message: "Contrase\xF1a actualizada correctamente." });
+      await changeUserPassword(req2.user.id, currentPassword, newPassword, req2.sessionToken);
+      res.json({ success: true, message: "Contrase\xF1a actualizada correctamente. Las sesiones en otros dispositivos han sido revocadas." });
     } catch (err) {
       res.status(err.status || 400).json({ error: err.message || "Error al cambiar la contrase\xF1a." });
     }
@@ -8358,6 +9110,145 @@ async function createServerApp() {
     } catch {
       res.status(500).json({ error: "Error al revocar otras sesiones." });
     }
+  });
+  app.post("/api/auth/sessions/revoke-all", requireAuth, async (req2, res) => {
+    try {
+      const revoked = await revokeAllUserSessions(req2.user.id);
+      clearSessionCookie(res);
+      res.json({ success: true, revoked });
+    } catch {
+      res.status(500).json({ error: "Error al cerrar todas las sesiones." });
+    }
+  });
+  app.put("/api/users/privacy", requireAuth, async (req2, res) => {
+    try {
+      const user = await updateUserPrivacySettings(req2.user.id, req2.body || {});
+      res.json({ success: true, user });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al actualizar privacidad." });
+    }
+  });
+  app.get("/api/users/me/export-data", requireAuth, async (req2, res) => {
+    try {
+      const userId = req2.user.id;
+      const db = await getDb();
+      const [
+        userRow,
+        sessions,
+        followers,
+        following,
+        posts,
+        stories,
+        highlights,
+        comments,
+        conversations,
+        messages,
+        notifications,
+        ledger,
+        orders,
+        mediaAssets
+      ] = await Promise.all([
+        db.get(
+          `SELECT id, name, last_name, email, email_verified, birth_date, gender, role, avatar, cover_image, handle, bio,
+                  is_private, preferences_json, privacy_settings_json, auth_provider, account_status,
+                  coins_balance, purchased_coins_balance, earnings_coins_balance, created_at, updated_at, last_login_at
+           FROM users WHERE id = ?`,
+          [userId]
+        ),
+        listUserSessions(userId, req2.sessionToken),
+        db.query("SELECT follower_id, created_at FROM follows WHERE following_id = ?", [userId]),
+        db.query("SELECT following_id, created_at FROM follows WHERE follower_id = ?", [userId]),
+        db.query("SELECT id, title, description, category, video_url, thumbnail_url, media_type, created_at FROM videos WHERE tarotista_id = ?", [userId]),
+        db.query("SELECT id, media_url, media_type, caption, created_at, expires_at FROM stories WHERE user_id = ? AND is_deleted = 0", [userId]),
+        db.query("SELECT id, title, cover_url, media_url, media_type, created_at FROM profile_highlights WHERE user_id = ?", [userId]),
+        db.query("SELECT id, video_id, content, created_at FROM comments WHERE author_id = ? AND is_deleted = 0", [userId]),
+        db.query("SELECT id, user_a_id, user_b_id, last_message_at, created_at FROM conversations WHERE user_a_id = ? OR user_b_id = ?", [userId, userId]),
+        db.query("SELECT id, conversation_id, sender_id, recipient_id, content, created_at FROM messages WHERE sender_id = ? OR recipient_id = ?", [userId, userId]),
+        db.query("SELECT id, type, message, is_read, created_at FROM notifications WHERE user_id = ?", [userId]),
+        db.query("SELECT id, type, amount_coins, amount_eur, description, timestamp FROM ledger WHERE user_id = ?", [userId]),
+        db.query("SELECT id, order_number, package_id, coins, amount_cents, currency, status, created_at FROM coin_orders WHERE user_id = ?", [userId]),
+        db.query("SELECT id, entity_type, storage_provider, url, resource_type, bytes, created_at FROM media_assets WHERE owner_id = ? AND is_deleted = 0", [userId]).catch(() => [])
+      ]);
+      await recordAuditLog({ userId, action: "gdpr_export", ip: req2.ip, userAgent: req2.headers["user-agent"] });
+      res.setHeader("Content-Disposition", `attachment; filename="kabaly_datos_${userId}.json"`);
+      res.json({
+        exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        platform: "KABALY",
+        account: userRow,
+        activeSessions: sessions,
+        followers,
+        following,
+        posts,
+        stories,
+        highlights,
+        comments,
+        conversations,
+        messages,
+        notifications,
+        walletLedger: ledger,
+        coinOrders: orders,
+        mediaAssets
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message || "Error al exportar tus datos personales." });
+    }
+  });
+  app.get("/api/push/config", (_req, res) => {
+    res.json(getPublicFirebaseWebConfig());
+  });
+  app.post("/api/push/register", requireAuth, async (req2, res) => {
+    try {
+      const { fcmToken, platform, deviceName, categories } = req2.body || {};
+      const result = await registerPushDevice({
+        userId: req2.user.id,
+        fcmToken,
+        platform,
+        deviceName,
+        categories
+      });
+      res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message || "Error al registrar dispositivo push." });
+    }
+  });
+  app.post("/api/push/unregister", async (req2, res) => {
+    try {
+      const { fcmToken } = req2.body || {};
+      if (fcmToken) {
+        await unlinkPushDevice({ fcmToken });
+      } else if (req2.user?.id) {
+        await unlinkPushDevice({ userId: req2.user.id });
+      }
+      res.json({ success: true });
+    } catch {
+      res.json({ success: true });
+    }
+  });
+  app.put("/api/push/preferences", requireAuth, async (req2, res) => {
+    try {
+      const categories = await updateUserPushCategoryPreferences(req2.user.id, req2.body || {});
+      res.json({ success: true, categories });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "Error al guardar preferencias de notificaciones." });
+    }
+  });
+  app.get("/api/admin/backups", requireAdmin, async (_req, res) => {
+    const backups = await listDatabaseBackups();
+    res.json({ success: true, backups });
+  });
+  app.post("/api/admin/backups/create", requireAdmin, async (req2, res) => {
+    try {
+      const summary = await createDatabaseBackup("manual_admin");
+      const verification = await verifyDatabaseBackup(summary.filename);
+      await recordAuditLog({ userId: req2.user.id, action: "backup_created", metadata: { filename: summary.filename } });
+      res.status(201).json({ success: true, backup: summary, verification });
+    } catch (err) {
+      res.status(500).json({ error: err.message || "Error al generar copia de seguridad." });
+    }
+  });
+  app.post("/api/admin/backups/verify", requireAdmin, async (req2, res) => {
+    const verification = await verifyDatabaseBackup(req2.body?.filename);
+    res.json({ success: true, verification });
   });
   app.post("/api/users/preferences", requireAuth, async (req2, res) => {
     try {
@@ -8415,6 +9306,10 @@ async function createServerApp() {
   });
   app.post("/api/auth/logout", async (req2, res) => {
     try {
+      if (req2.body?.fcmToken) {
+        await unlinkPushDevice({ fcmToken: String(req2.body.fcmToken) }).catch(() => {
+        });
+      }
       await logoutUser(req2.sessionToken);
       clearSessionCookie(res);
       res.json({ success: true, message: "Sesi\xF3n finalizada correctamente." });
@@ -8626,7 +9521,7 @@ async function createServerApp() {
       if (!isVideo) {
         const safety = await checkImageSafety(targetPath);
         if (!safety.safe) {
-          import_fs5.default.promises.unlink(targetPath).catch(() => {
+          import_fs6.default.promises.unlink(targetPath).catch(() => {
           });
           return res.status(400).json({ error: safety.reason || "Imagen rechazada por moderaci\xF3n." });
         }
@@ -8645,10 +9540,25 @@ async function createServerApp() {
         isVideo,
         userId: req2.user.id
       });
+      const resolvedThumb = uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : void 0);
+      const assetId = await registerMediaAsset({
+        ownerId: req2.user.id,
+        entityType: category,
+        storageProvider: uploaded.provider,
+        cloudinaryPublicId: uploaded.publicId || null,
+        folder: uploaded.folder || null,
+        url: uploaded.url,
+        thumbnailUrl: resolvedThumb || null,
+        resourceType: req2.file.mimetype.startsWith("audio") ? "audio" : isVideo ? "video" : "image",
+        mimeType: req2.file.mimetype,
+        bytes: finalSize,
+        accessMode: category === "chat" ? "participants_only" : "public"
+      }).catch(() => void 0);
       res.status(200).json({
         success: true,
+        assetId,
         url: uploaded.url,
-        thumbnailUrl: uploaded.thumbnailUrl || thumbnailUrl || (!isVideo ? uploaded.url : void 0),
+        thumbnailUrl: resolvedThumb,
         blurPlaceholderUrl: uploaded.blurPlaceholderUrl,
         hlsUrl: uploaded.hlsUrl,
         publicId: uploaded.publicId,
@@ -9029,13 +9939,19 @@ async function createServerApp() {
       res.status(500).json({ error: "Error al consultar story." });
     }
   });
+  app.post("/api/stories/:id/restore", requireAuth, async (req2, res) => {
+    try {
+      const restored = await restoreArchivedStory(req2.params.id, req2.user.id);
+      realtimeHub.broadcast("story_created", { story: restored });
+      res.json({ success: true, story: restored });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || "No se pudo recuperar la historia." });
+    }
+  });
   app.delete("/api/stories/:id", requireAuth, async (req2, res) => {
     try {
-      const result = await deleteStory(
-        req2.params.id,
-        req2.user.id,
-        req2.user.role === "admin"
-      );
+      const permanent = req2.query.permanent === "1" || req2.query.permanent === "true";
+      const result = permanent ? await permanentlyDeleteStory(req2.params.id, req2.user.id, req2.user.role === "admin") : await deleteStory(req2.params.id, req2.user.id, req2.user.role === "admin");
       realtimeHub.broadcast("story_deleted", { storyId: req2.params.id });
       res.json(result);
     } catch (err) {
@@ -9829,8 +10745,8 @@ async function createServerApp() {
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
       if (req2.query.stream === "true" && access.mediaUrl.startsWith("/uploads/")) {
-        const localPath = import_path4.default.join(process.cwd(), access.mediaUrl.replace(/^\//, ""));
-        if (import_fs5.default.existsSync(localPath)) {
+        const localPath = import_path5.default.join(process.cwd(), access.mediaUrl.replace(/^\//, ""));
+        if (import_fs6.default.existsSync(localPath)) {
           return res.sendFile(localPath);
         }
       }
@@ -10460,6 +11376,18 @@ data: ${JSON.stringify({ userId, onlineUsers: realtimeHub.getOnlineUserIds() })}
         mimeType: req2.file.mimetype,
         size: req2.file.size
       });
+      await registerMediaAsset({
+        ownerId: req2.user.id,
+        entityType: "chat",
+        entityId: attach.id,
+        storageProvider,
+        url: storedFilename.startsWith("https://") ? storedFilename : attach.url,
+        resourceType: req2.file.mimetype.startsWith("video") ? "video" : "image",
+        mimeType: req2.file.mimetype,
+        bytes: req2.file.size,
+        accessMode: "participants_only"
+      }).catch(() => {
+      });
       res.status(201).json({ success: true, storageProvider, ...attach });
     } catch (err) {
       const status = err.status || 500;
@@ -10473,8 +11401,8 @@ data: ${JSON.stringify({ userId, onlineUsers: realtimeHub.getOnlineUserIds() })}
         res.setHeader("Cache-Control", "private, max-age=3600");
         return res.redirect(302, attachInfo.filename);
       }
-      const filePath = import_path4.default.join(PRIVATE_CHAT_DIR, attachInfo.filename);
-      if (!import_fs5.default.existsSync(filePath)) {
+      const filePath = import_path5.default.join(PRIVATE_CHAT_DIR, attachInfo.filename);
+      if (!import_fs6.default.existsSync(filePath)) {
         return res.status(404).json({ error: "El archivo adjunto no existe en disco." });
       }
       res.setHeader("Content-Type", attachInfo.mimeType);
@@ -10595,6 +11523,7 @@ REGLAS OBLIGATORIAS:
 async function startServer() {
   const app = await createServerApp();
   const PORT = process.env.PORT || 3001;
+  startAutomatedBackupSchedule();
   autoExpireConsultations().catch((err) => console.error("[Janitor Startup Error]:", err));
   setInterval(() => {
     autoExpireConsultations().catch((err) => console.error("[Janitor Interval Error]:", err));
@@ -10606,9 +11535,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = import_path4.default.join(process.cwd(), "dist");
-    const indexHtmlPath = import_path4.default.join(distPath, "index.html");
-    if (import_fs5.default.existsSync(distPath)) {
+    const distPath = import_path5.default.join(process.cwd(), "dist");
+    const indexHtmlPath = import_path5.default.join(distPath, "index.html");
+    if (import_fs6.default.existsSync(distPath)) {
       app.use(
         import_express.default.static(distPath, {
           index: false,
@@ -10633,7 +11562,7 @@ async function startServer() {
       if (!isKnownSpaPath(req2.path)) {
         return sendReal404(req2, res);
       }
-      if (import_fs5.default.existsSync(indexHtmlPath)) {
+      if (import_fs6.default.existsSync(indexHtmlPath)) {
         const origin = process.env.APP_URL && !process.env.APP_URL.includes("localhost") ? process.env.APP_URL.replace(/\/$/, "") : `${req2.headers["x-forwarded-proto"] || req2.protocol || "https"}://${req2.headers["x-forwarded-host"] || req2.get("host") || "kabaly.com"}`;
         setAgentLinkHeaders(res, origin);
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");

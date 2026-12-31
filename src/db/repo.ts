@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getDb } from './database';
+import { sendPushNotificationToUser, PushCategory } from '../services/fcmPushService';
 import { 
   TarotistaProfile, 
   Video, 
@@ -1243,6 +1244,105 @@ export async function getUserArchivedStories(userId: string): Promise<Story[]> {
   }));
 }
 
+export async function registerMediaAsset(params: {
+  ownerId: string;
+  entityType: string;
+  entityId?: string | null;
+  storageProvider: 'cloudinary' | 'local';
+  cloudinaryPublicId?: string | null;
+  folder?: string | null;
+  url: string;
+  thumbnailUrl?: string | null;
+  resourceType: 'image' | 'video' | 'audio';
+  mimeType?: string | null;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
+  durationSec?: number | null;
+  accessMode?: 'public' | 'authenticated' | 'participants_only';
+}): Promise<string> {
+  const db = await getDb();
+  const id = `med_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  await db.run(
+    `INSERT INTO media_assets (
+      id, owner_id, entity_type, entity_id, storage_provider, cloudinary_public_id, folder,
+      url, thumbnail_url, resource_type, mime_type, bytes, width, height, duration_sec,
+      access_mode, is_deleted, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
+      id,
+      params.ownerId,
+      params.entityType || 'post',
+      params.entityId || null,
+      params.storageProvider,
+      params.cloudinaryPublicId || null,
+      params.folder || null,
+      params.url,
+      params.thumbnailUrl || null,
+      params.resourceType,
+      params.mimeType || null,
+      params.bytes || 0,
+      params.width || null,
+      params.height || null,
+      params.durationSec || null,
+      params.accessMode || 'public',
+      new Date().toISOString(),
+    ]
+  );
+  return id;
+}
+
+export async function restoreArchivedStory(storyId: string, userId: string): Promise<Story> {
+  const db = await getDb();
+  const row = await db.get<any>('SELECT * FROM stories WHERE id = ?', [storyId]);
+  if (!row) {
+    throw { status: 404, message: 'Historia no encontrada en tu archivo.' };
+  }
+  if (row.user_id !== userId) {
+    throw { status: 403, message: 'Solo el propietario puede recuperar esta historia.' };
+  }
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  await db.run(
+    `UPDATE stories SET created_at = ?, expires_at = ?, is_deleted = 0, deleted_at = NULL WHERE id = ?`,
+    [now.toISOString(), expiresAt.toISOString(), storyId]
+  );
+  return {
+    id: row.id,
+    userId: row.user_id,
+    userName: row.user_name,
+    userAvatar: row.user_avatar || '/avatars/kabaly-spirit.jpg',
+    mediaUrl: row.media_url,
+    mediaType: row.media_type,
+    caption: row.caption || undefined,
+    createdAt: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+    viewsCount: 0,
+    likesCount: 0,
+    hasViewed: false,
+    hasLiked: false,
+  };
+}
+
+export async function permanentlyDeleteStory(
+  storyId: string,
+  userId: string,
+  isAdmin: boolean
+): Promise<{ success: boolean }> {
+  const db = await getDb();
+  const story = await db.get<any>('SELECT * FROM stories WHERE id = ?', [storyId]);
+  if (!story) {
+    throw { status: 404, message: 'Historia no encontrada.' };
+  }
+  if (story.user_id !== userId && !isAdmin) {
+    throw { status: 403, message: 'No tienes permiso para eliminar definitivamente esta historia.' };
+  }
+  await db.run('DELETE FROM story_views WHERE story_id = ?', [storyId]);
+  await db.run('DELETE FROM story_likes WHERE story_id = ?', [storyId]);
+  await db.run('DELETE FROM stories WHERE id = ?', [storyId]);
+  return { success: true };
+}
+
 export async function getStoryById(storyId: string, currentUserId?: string): Promise<Story | null> {
   const db = await getDb();
   const now = new Date().toISOString();
@@ -1983,6 +2083,25 @@ export async function createNotification(params: {
       new Date().toISOString(),
     ]
   );
+
+  // Enviar notificación push FCM si está configurada y habilitada por el usuario
+  const catMap: Record<string, PushCategory> = {
+    follow: 'follows',
+    like: 'likes',
+    comment: 'comments',
+    message: 'messages',
+    live: 'live',
+    consultation: 'consultations',
+    gift: 'auras',
+  };
+  const pushCat: PushCategory = catMap[String(params.type)] || 'likes';
+  sendPushNotificationToUser({
+    userId: params.userId,
+    category: pushCat,
+    title: 'KABALY ✦',
+    body: params.message,
+    url: '/',
+  }).catch(() => {});
 }
 
 export async function getUserNotifications(userId: string, limit = 40): Promise<{ notifications: CosmicNotification[]; unreadCount: number }> {

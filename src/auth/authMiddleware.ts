@@ -1,5 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { getSessionUser, SESSION_COOKIE_NAME, SESSION_DURATION_DAYS, UserSessionData } from './authService';
+import {
+  getSessionUserWithRenewal,
+  SESSION_COOKIE_NAME,
+  SESSION_DURATION_DAYS,
+  UserSessionData,
+} from './authService';
 
 // Extend Express Request to include authenticated user
 declare global {
@@ -20,9 +25,13 @@ export async function attachUserMiddleware(req: Request, res: Response, next: Ne
     const token = cookieToken || headerToken || bearerToken;
 
     if (token) {
-      const user = await getSessionUser(token);
+      const { user, renewed } = await getSessionUserWithRenewal(token);
       req.user = user;
       req.sessionToken = token;
+      // Si la sesión se renovó automáticamente en BD o vino por cabecera sin cookie, refrescar cookie persistente
+      if (user && (renewed || !cookieToken)) {
+        setSessionCookie(res, token);
+      }
     } else {
       req.user = null;
     }
